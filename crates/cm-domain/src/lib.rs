@@ -11,6 +11,7 @@ pub mod gitref;
 pub mod handoff;
 pub mod money;
 pub mod recurrence;
+pub mod share;
 pub mod threshold;
 pub mod work_item;
 

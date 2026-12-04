@@ -607,7 +607,7 @@ pub async fn stop_timer(
 
 // ---------- attachments ----------
 
-fn kind_for(mime: &str) -> &'static str {
+pub(crate) fn kind_for(mime: &str) -> &'static str {
     if mime.starts_with("image/") {
         "image"
     } else if mime.starts_with("audio/") {
@@ -628,7 +628,7 @@ fn inline_safe(mime: &str) -> bool {
     ) || (mime.starts_with("audio/") || mime.starts_with("video/")) && !mime.contains(['+', ';'])
 }
 
-fn clean_name(name: &str) -> String {
+pub(crate) fn clean_name(name: &str) -> String {
     let n: String = name
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | '"'))
@@ -772,7 +772,58 @@ pub async fn download_attachment(
     let (mut t, _) = begin(&s, &session).await?;
     let a = w::get_attachment(&mut t, id).await?;
     t.commit().await?;
-    serve_file(&s, &a.object_key, &a.mime, &a.file_name).await
+    // Files uploaded by external collaborators are always downloaded as attachments
+    // and never rendered inline in the app origin.
+    if a.share_link_id.is_some() {
+        serve_file_forced(&s, &a.object_key, &a.file_name).await
+    } else {
+        serve_file(&s, &a.object_key, &a.mime, &a.file_name).await
+    }
+}
+
+/// Sends a stored file forcing download (`Content-Disposition: attachment`) and
+/// `application/octet-stream` so untrusted external files can never render inline.
+pub(crate) async fn serve_file_forced(
+    s: &AppState,
+    key: &str,
+    file_name: &str,
+) -> Result<Response, ApiError> {
+    let file = s
+        .storage
+        .open(key)
+        .await
+        .map_err(|_| ApiError::from(StoreError::NotFound))?;
+    let disposition = format!(
+        "attachment; filename*=UTF-8''{}",
+        file_name
+            .bytes()
+            .map(|b| if b.is_ascii_alphanumeric() || b"-._".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            })
+            .collect::<String>()
+    );
+    let mut res = Response::new(Body::from_stream(tokio_util::io::ReaderStream::new(file)));
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition).unwrap_or(HeaderValue::from_static("attachment")),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(res)
 }
 
 /// Sends a stored file. Only safe types render inline; everything else downloads.

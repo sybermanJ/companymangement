@@ -6,6 +6,7 @@ import Shell from './Shell.vue'
 import Gantt from './Gantt.vue'
 import ItemPanel from './ItemPanel.vue'
 import ProjectFile from './lc/ProjectFile.vue'
+import ShareManager from './ShareManager.vue'
 import { api, ApiError, type Dependency, type Item, type Member, type Project } from '../lib/api'
 import { errorText } from '../lib/errors'
 import { hours } from '../lib/dates'
@@ -87,6 +88,7 @@ async function addDep() {
   }
 }
 const showForms = ref(false)
+const showShares = ref(false)
 </script>
 
 <template>
@@ -106,6 +108,7 @@ const showForms = ref(false)
               <button type="button" :class="{ primary: scale === 'day' }" :aria-pressed="scale === 'day'" @click="scale = 'day'">{{ t('work.dayView') }}</button>
               <button type="button" :class="{ primary: scale === 'week' }" :aria-pressed="scale === 'week'" @click="scale = 'week'">{{ t('work.weekView') }}</button>
             </div>
+            <button v-if="canManage" type="button" @click="showShares = !showShares">{{ t('share.projectBtn') }}</button>
             <button v-if="canManage && tab === 'plan'" class="primary" type="button" @click="showForms = !showForms">+ {{ t('work.addItem') }}</button>
           </div>
         </div>
@@ -117,6 +120,8 @@ const showForms = ref(false)
           <div v-if="project.cost" class="card"><div class="muted small">{{ t('fin.spent') }} / {{ t('work.budget') }}</div><div class="big">{{ money(project.cost.spent_minor, project.currency) }}</div><div class="muted small">{{ money(project.labour_budget_minor, project.currency) }}<template v-if="project.budget_used_pct !== null"> · {{ project.budget_used_pct }}%</template></div></div>
           <div v-else-if="project.budget_used_pct !== null" class="card"><div class="muted small">{{ t('rep.budgetUsed') }}</div><div class="big">{{ project.budget_used_pct }}%</div></div>
         </div>
+
+        <ShareManager v-if="showShares && canManage" target-kind="project" :target-id="project.id" :can-create="canManage" />
 
         <div role="tablist" class="tabs" :aria-label="project.name">
           <button role="tab" type="button" :aria-selected="tab === 'plan'" :class="{ on: tab === 'plan' }" @click="setTab('plan')">{{ t('lc.tabPlan') }}</button>

@@ -3,13 +3,14 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Shell from './Shell.vue'
 import RoutesEditor from './lc/RoutesEditor.vue'
+import ShareManager from './ShareManager.vue'
 import { api, type Assignment, type Department, type Member, type Role } from '../lib/api'
 import { currentMembership } from '../lib/session'
 import { errorText } from '../lib/errors'
 
 const { t } = useI18n()
-type Tab = 'departments' | 'members' | 'roles' | 'routes' | 'git'
-const tabs: Tab[] = ['departments', 'members', 'roles', 'routes', 'git']
+type Tab = 'departments' | 'members' | 'roles' | 'routes' | 'git' | 'shares'
+const tabs: Tab[] = ['departments', 'members', 'roles', 'routes', 'git', 'shares']
 const tab = ref<Tab>('departments')
 
 const departments = ref<Department[]>([])
@@ -234,6 +235,7 @@ const statusLabel = (s: string) => t(s === 'active' ? 'org.statusActive' : s ===
         </div>
       </section>
       <RoutesEditor v-if="tab === 'routes'" :members="members" :is-admin="isAdmin" :currency="currentMembership()?.currency ?? 'CNY'" />
+      <ShareManager v-if="tab === 'shares'" />
 
       <section v-if="tab === 'git'" class="card stack" role="tabpanel">
         <p class="muted">{{ t('git.intro') }}</p>

@@ -63,6 +63,32 @@ pub(crate) async fn event(
     Ok(())
 }
 
+pub(crate) async fn event_external(
+    t: &mut TenantTx,
+    item: Uuid,
+    actor: Uuid,
+    share_link_id: Uuid,
+    external_actor: &str,
+    kind: &str,
+    payload: Value,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO work_item_event (id, tenant_id, work_item_id, actor_id, share_link_id, external_actor, kind, payload)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(t.tenant_id)
+    .bind(item)
+    .bind(actor)
+    .bind(share_link_id)
+    .bind(external_actor)
+    .bind(kind)
+    .bind(payload)
+    .execute(&mut *t.tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn ensure_active_member(t: &mut TenantTx, user: Uuid) -> Result<()> {
     if crate::accounts::is_active_member(t, user).await? {
         Ok(())
@@ -501,12 +527,15 @@ pub struct EventRow {
     pub actor_name: String,
     pub kind: String,
     pub payload: Value,
+    pub share_link_id: Option<Uuid>,
+    pub external_actor: String,
     pub created_at: DateTime<Utc>,
 }
 
 pub async fn list_events(t: &mut TenantTx, item: Uuid) -> Result<Vec<EventRow>> {
     Ok(sqlx::query_as::<_, EventRow>(
-        "SELECT e.id, e.actor_id, u.display_name AS actor_name, e.kind, e.payload, e.created_at
+        "SELECT e.id, e.actor_id, u.display_name AS actor_name, e.kind, e.payload,
+                e.share_link_id, e.external_actor, e.created_at
          FROM work_item_event e JOIN app_user u ON u.id = e.actor_id
          WHERE e.work_item_id = $1 ORDER BY e.created_at",
     )
@@ -642,10 +671,13 @@ pub struct AttachmentRow {
     #[serde(skip)]
     pub object_key: String,
     pub uploaded_by: Uuid,
+    pub external_visible: bool,
+    pub share_link_id: Option<Uuid>,
+    pub external_actor: String,
     pub created_at: DateTime<Utc>,
 }
 
-const ATT_SELECT: &str = "SELECT id, work_item_id, work_log_id, kind, file_name, mime, size_bytes, sha256, object_key, uploaded_by, created_at FROM attachment";
+const ATT_SELECT: &str = "SELECT id, work_item_id, work_log_id, kind, file_name, mime, size_bytes, sha256, object_key, uploaded_by, external_visible, share_link_id, external_actor, created_at FROM attachment";
 
 pub struct NewAttachment<'a> {
     pub id: Uuid,
@@ -711,6 +743,22 @@ pub async fn list_attachments(t: &mut TenantTx, item: Uuid) -> Result<Vec<Attach
     .bind(item)
     .fetch_all(&mut *t.tx)
     .await?)
+}
+
+pub async fn set_attachment_external_visible(
+    t: &mut TenantTx,
+    id: Uuid,
+    visible: bool,
+) -> Result<AttachmentRow> {
+    let r = sqlx::query("UPDATE attachment SET external_visible = $2 WHERE id = $1")
+        .bind(id)
+        .bind(visible)
+        .execute(&mut *t.tx)
+        .await?;
+    if r.rows_affected() == 0 {
+        return Err(StoreError::NotFound);
+    }
+    get_attachment(t, id).await
 }
 
 // ---------- timer ----------

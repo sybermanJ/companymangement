@@ -23,7 +23,13 @@ case "$PLATFORM" in
   macos-x86_64) JAR=darwin-amd64; TARGET=x86_64-apple-darwin ;;
   windows-x86_64)
     JAR=windows-amd64
-    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) TARGET=x86_64-pc-windows-msvc ;; *) TARGET=x86_64-pc-windows-gnu ;; esac ;;
+    if [ -n "${TARGET:-}" ]; then
+      :
+    elif rustc -vV 2>/dev/null | grep -q "host: x86_64-pc-windows-gnu"; then
+      TARGET=x86_64-pc-windows-gnu
+    else
+      case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) TARGET=x86_64-pc-windows-msvc ;; *) TARGET=x86_64-pc-windows-gnu ;; esac
+    fi ;;
   *) echo "unknown platform $PLATFORM" >&2; exit 2 ;;
 esac
 
@@ -63,7 +69,7 @@ if [ "$PLATFORM" = windows-x86_64 ]; then
       mkdir -p "$VCRT"
       VCRT_NATIVE="$VCRT"; command -v cygpath >/dev/null && VCRT_NATIVE=$(cygpath -m "$VCRT")
       WHEEL=$(ls "$tmp"/*.whl); command -v cygpath >/dev/null && WHEEL=$(cygpath -m "$WHEEL")
-      PY=python3; command -v python3 >/dev/null || PY=python
+      PY=python3; python -c "" >/dev/null 2>&1 && PY=python
       "$PY" -c "import zipfile,os,sys; z=zipfile.ZipFile(sys.argv[1]); [open(os.path.join(sys.argv[2], os.path.basename(n)),'wb').write(z.read(n)) for n in z.namelist() if n.split('/')[-2:-1]==['Scripts'] and os.path.basename(n) in ('vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll')]" "$WHEEL" "$VCRT_NATIVE"
       rm -rf "$tmp"
     fi

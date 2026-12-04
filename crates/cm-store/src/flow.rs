@@ -113,7 +113,10 @@ pub async fn notify(
     .bind(link)
     .execute(&mut *t.tx)
     .await?;
-    if matches!(kind, "handoff_approval" | "alert" | "handoff_offer") {
+    if matches!(
+        kind,
+        "handoff_approval" | "alert" | "handoff_offer" | "external_collab" | "share_spread"
+    ) {
         let email: Option<(String,)> = sqlx::query_as("SELECT email FROM app_user WHERE id = $1")
             .bind(user)
             .fetch_optional(&mut *t.tx)
@@ -747,12 +750,15 @@ pub struct SubmissionRow {
     pub value: String,
     pub submitted_by: Uuid,
     pub submitted_by_name: String,
+    pub share_link_id: Option<Uuid>,
+    pub external_actor: String,
     pub created_at: DateTime<Utc>,
 }
 
 pub async fn list_submissions(t: &mut TenantTx, item: Uuid) -> Result<Vec<SubmissionRow>> {
     Ok(sqlx::query_as::<_, SubmissionRow>(
-        "SELECT d.id, d.spec_id, d.work_log_id, d.attachment_id, d.value, d.submitted_by, u.display_name AS submitted_by_name, d.created_at
+        "SELECT d.id, d.spec_id, d.work_log_id, d.attachment_id, d.value, d.submitted_by,
+                u.display_name AS submitted_by_name, d.share_link_id, d.external_actor, d.created_at
          FROM deliverable_submission d JOIN app_user u ON u.id = d.submitted_by
          WHERE d.work_item_id = $1 ORDER BY d.created_at",
     )

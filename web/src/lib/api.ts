@@ -57,7 +57,7 @@ export interface Item {
   requested_by: string | null; handoff_count: number; open_handoff: 'pending_approval' | 'pending_accept' | null
 }
 export interface Spec { id: string; kind: string; min_count: number; required: boolean; instructions: string; submitted: number }
-export interface Submission { id: string; spec_id: string; work_log_id: string | null; attachment_id: string | null; value: string; submitted_by_name: string; created_at: string }
+export interface Submission { id: string; spec_id: string; work_log_id: string | null; attachment_id: string | null; value: string; submitted_by_name: string; share_link_id?: string | null; external_actor?: string; created_at: string }
 export interface Handoff {
   id: string; work_item_id: string; item_key: string | null; item_title: string; project_id: string | null
   from_user: string; from_name: string; to_user: string; to_name: string; requested_by: string; reason: string; note: string
@@ -71,8 +71,8 @@ export interface ItemDetail {
 }
 export interface Dependency { from_item: string; to_item: string; kind: string; lag_days: number }
 export interface WorkLog { id: string; work_item_id: string; user_id: string; user_name: string; started_at: string; minutes: number; description: string; source: string; locked: boolean }
-export interface Attachment { id: string; work_item_id: string; work_log_id: string | null; kind: string; file_name: string; mime: string; size_bytes: number; created_at: string }
-export interface ItemEvent { id: string; actor_id: string; actor_name: string; kind: string; payload: Record<string, unknown>; created_at: string }
+export interface Attachment { id: string; work_item_id: string; work_log_id: string | null; kind: string; file_name: string; mime: string; size_bytes: number; external_visible?: boolean; share_link_id?: string | null; external_actor?: string; created_at: string }
+export interface ItemEvent { id: string; actor_id: string; actor_name: string; kind: string; payload: Record<string, unknown>; share_link_id?: string | null; external_actor?: string; created_at: string }
 export interface Timer { work_item_id: string; started_at: string }
 
 /** Upload files to an item (optionally tied to a work log). */

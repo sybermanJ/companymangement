@@ -3,6 +3,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, uploadFiles, ApiError, type Attachment, type Commit, type Handoff, type Item, type ItemDetail, type ItemEvent, type Member, type Spec, type Submission, type Timer, type WorkLog } from '../lib/api'
+import { setAttachmentExternal } from '../lib/shares'
+import ShareManager from './ShareManager.vue'
 import { me } from '../lib/session'
 import { errorText } from '../lib/errors'
 import { hours } from '../lib/dates'
@@ -135,6 +137,15 @@ const stopTimer = () => act(() => api.post('/timer/stop', { description: log.des
 const attFor = (logId: string) => attachments.value.filter((a) => a.work_log_id === logId)
 const loose = computed(() => attachments.value.filter((a) => !a.work_log_id))
 const url = (a: Attachment) => `/api/v1/attachments/${a.id}`
+const toggleExternal = (a: Attachment, visible: boolean) => act(() => setAttachmentExternal(a.id, visible), t('work.saved'))
+
+function evActor(e: ItemEvent): string {
+  if (e.share_link_id) {
+    const ext = e.external_actor || t('share.externalBadge')
+    return `${ext}（${t('share.externalBadge')} · ${e.actor_name}）`
+  }
+  return e.kind === 'commit_linked' && e.payload?.author ? String(e.payload.author) : e.actor_name
+}
 
 function evText(e: ItemEvent): string {
   const p = e.payload as Record<string, unknown>
@@ -143,6 +154,13 @@ function evText(e: ItemEvent): string {
     case 'status_changed': return t('work.ev_status_changed', { from: st(p.from), to: st(p.to) })
     case 'logged': case 'log_deleted': return t(`work.ev_${e.kind}`, { h: hours(Number(p.minutes)) })
     case 'attachment_added': return t('work.ev_attachment_added', { name: String(p.name) })
+    case 'external_attachment_added': return t('share.ev_external_attachment_added', { name: String(p.name ?? '') })
+    case 'external_deliverable_submitted': return t('share.ev_external_deliverable_submitted', { kind: t(`flow.k_${String(p.kind ?? 'file')}`) })
+    case 'external_comment': return t('share.ev_external_comment', { note: String(p.note ?? '') })
+    case 'external_acceptance': {
+      const base = p.decision === 'approved' ? t('share.ev_external_acceptance_approved') : t('share.ev_external_acceptance_changes')
+      return p.note ? `${base}：${String(p.note)}` : base
+    }
     case 'handoff_requested': return t('flow.ev_handoff_requested', { to: String(p.to_name ?? ''), reason: String(p.reason ?? '') })
     case 'reassigned': return t('flow.ev_reassigned', { from: String(p.from_name ?? ''), to: String(p.to_name ?? '') })
     case 'commit_linked': return t('flow.ev_commit_linked', { sha: String(p.sha ?? '') })
@@ -210,7 +228,7 @@ function evText(e: ItemEvent): string {
           </div>
           <p v-if="s.instructions" class="muted small desc">{{ s.instructions }}</p>
           <ul v-if="subsFor(s.id).length" class="subs">
-            <li v-for="x in subsFor(s.id)" :key="x.id" class="small"><template v-if="x.attachment_id"><a :href="`/api/v1/attachments/${x.attachment_id}`" target="_blank" rel="noopener">{{ attName(x.attachment_id) || t('flow.file') }}</a></template><template v-else-if="/^https?:\/\//.test(x.value)"><a :href="x.value" target="_blank" rel="noopener noreferrer">{{ x.value }}</a></template><template v-else>{{ x.value }}</template> · {{ x.submitted_by_name }}</li>
+            <li v-for="x in subsFor(s.id)" :key="x.id" class="small"><template v-if="x.attachment_id"><a :href="`/api/v1/attachments/${x.attachment_id}`" target="_blank" rel="noopener">{{ attName(x.attachment_id) || t('flow.file') }}</a></template><template v-else-if="/^https?:\/\//.test(x.value)"><a :href="x.value" target="_blank" rel="noopener noreferrer">{{ x.value }}</a></template><template v-else>{{ x.value }}</template> · <template v-if="x.share_link_id"><span class="badge accent">{{ t('share.externalBadge') }}</span> {{ x.external_actor || t('share.externalBadge') }}（{{ x.submitted_by_name }}）</template><template v-else>{{ x.submitted_by_name }}</template></li>
           </ul>
           <div v-if="isOpen && (isHolder || canManage)" class="row">
             <template v-if="MEDIA.includes(s.kind)">
@@ -292,8 +310,17 @@ function evText(e: ItemEvent): string {
           </div>
           <button v-if="l.user_id === me?.user_id && !l.locked" type="button" class="small-btn" @click="deleteLog(l.id)">{{ t('work.delete') }}</button>
         </article>
-        <div v-if="loose.length" class="atts">
-          <a v-for="a in loose" :key="a.id" :href="url(a)" class="badge">{{ a.file_name }}</a>
+        <div v-if="loose.length" class="stack" style="gap: 6px">
+          <div v-for="a in loose" :key="a.id" class="row" style="justify-content: space-between; align-items: center">
+            <div class="row" style="gap: 6px; align-items: center">
+              <a :href="url(a)" class="badge">{{ a.file_name }}</a>
+              <span v-if="a.share_link_id" class="badge accent small">{{ t('share.externalBadge') }} · {{ a.external_actor }}</span>
+            </div>
+            <label v-if="canEditStatus && !a.share_link_id" class="small muted ext-toggle" :title="t('share.externalVisibleHint')">
+              <input type="checkbox" :checked="!!a.external_visible" @change="toggleExternal(a, ($event.target as HTMLInputElement).checked)" />
+              {{ t('share.externalVisible') }}
+            </label>
+          </div>
         </div>
       </section>
 
@@ -310,10 +337,12 @@ function evText(e: ItemEvent): string {
         </form>
       </section>
 
+      <ShareManager v-if="canEditStatus" target-kind="work_item" :target-id="item.id" :can-create="canEditStatus" compact />
+
       <section class="stack">
         <h3>{{ t('work.history') }}</h3>
         <ol class="history">
-          <li v-for="e in events" :key="e.id"><strong>{{ e.kind === 'commit_linked' && e.payload?.author ? e.payload.author : e.actor_name }}</strong> {{ evText(e) }} <span class="muted small">{{ fmt.format(new Date(e.created_at)) }}</span></li>
+          <li v-for="e in events" :key="e.id"><strong>{{ evActor(e) }}</strong> {{ evText(e) }} <span class="muted small">{{ fmt.format(new Date(e.created_at)) }}</span></li>
         </ol>
       </section>
     </template>
@@ -342,5 +371,7 @@ code { font-family: ui-monospace, monospace; background: var(--inset); padding: 
 .history { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
 input[type="range"] { padding: 0; height: 28px; }
 input[type="file"] { padding: 6px 0; height: auto; border: 0; }
+.ext-toggle { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.ext-toggle input { height: auto; }
 @media (max-width: 520px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
 </style>

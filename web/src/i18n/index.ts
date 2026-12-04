@@ -5,6 +5,7 @@ import en from './en'
 import ja from './ja'
 import { extra } from './extra'
 import { lifecycle } from './lifecycle'
+import { sharesI18n } from './shares'
 
 export const LOCALES = [
   { code: 'zh-CN', label: '简体中文' },
@@ -40,10 +41,10 @@ export const i18n = createI18n({
   locale: initial(),
   fallbackLocale: 'zh-CN',
   messages: {
-    'zh-CN': merge(merge(zhCN, extra['zh-CN']), lifecycle['zh-CN'] as unknown as Tree),
-    'zh-TW': merge(merge(zhTW, extra['zh-TW']), lifecycle['zh-TW'] as unknown as Tree),
-    en: merge(merge(en, extra.en), lifecycle.en as unknown as Tree),
-    ja: merge(merge(ja, extra.ja), lifecycle.ja as unknown as Tree),
+    'zh-CN': merge(merge(merge(zhCN, extra['zh-CN']), lifecycle['zh-CN'] as unknown as Tree), sharesI18n['zh-CN'] as unknown as Tree),
+    'zh-TW': merge(merge(merge(zhTW, extra['zh-TW']), lifecycle['zh-TW'] as unknown as Tree), sharesI18n['zh-TW'] as unknown as Tree),
+    en: merge(merge(merge(en, extra.en), lifecycle.en as unknown as Tree), sharesI18n.en as unknown as Tree),
+    ja: merge(merge(merge(ja, extra.ja), lifecycle.ja as unknown as Tree), sharesI18n.ja as unknown as Tree),
   },
 })
 

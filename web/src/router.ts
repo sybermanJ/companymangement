@@ -11,6 +11,7 @@ export const router = createRouter({
     { path: '/reset-password', component: () => import('./pages/ResetPassword.vue'), meta: { public: true } },
     { path: '/verify-email', component: () => import('./pages/VerifyEmail.vue'), meta: { public: true } },
     { path: '/accept-invite', component: () => import('./pages/AcceptInvite.vue'), meta: { public: true } },
+    { path: '/s/:code', component: () => import('./pages/ExternalShare.vue'), meta: { public: true } },
     { path: '/org', component: () => import('./pages/Org.vue') },
     { path: '/projects', component: () => import('./pages/Projects.vue') },
     { path: '/projects/:id', component: () => import('./pages/Project.vue') },

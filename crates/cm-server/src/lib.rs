@@ -15,6 +15,7 @@ mod lifecycle;
 mod limiter;
 pub mod mail;
 mod reports;
+mod shares;
 pub mod storage;
 mod work;
 
@@ -38,6 +39,7 @@ pub struct AppState {
     /// Public URL of the web app, used in email links (no trailing slash).
     pub base_url: String,
     pub limiter: std::sync::Arc<limiter::LoginLimiter>,
+    pub share_limiter: std::sync::Arc<limiter::LoginLimiter>,
     pub storage: storage::Storage,
     /// User ids with new notifications (fed by `jobs::spawn_notify_listener`).
     pub notify: tokio::sync::broadcast::Sender<String>,
@@ -50,6 +52,7 @@ impl AppState {
             cookie_secure,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             limiter: Default::default(),
+            share_limiter: Default::default(),
             storage: storage::Storage::new(std::env::temp_dir().join("cm-objects")),
             notify: tokio::sync::broadcast::channel(256).0,
         }
@@ -228,6 +231,37 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(lifecycle::set_phase_budget),
         )
         .route("/approvals/waiting", get(lifecycle::waiting))
+        // phase 7: external collaboration short links (internal management)
+        .route(
+            "/shares",
+            get(shares::list_shares).post(shares::create_share),
+        )
+        .route("/shares/{id}/revoke", post(shares::revoke_share))
+        .route("/shares/{id}/logs", get(shares::list_logs))
+        .route(
+            "/attachments/{id}/external",
+            axum::routing::put(shares::set_attachment_external),
+        )
+        // public short-link endpoints (no Session required; CSRF guard still protects writes)
+        .nest(
+            "/public/shares",
+            Router::new()
+                .route("/{code}", get(shares::public_get))
+                .route("/{code}/unlock", post(shares::public_unlock))
+                .route("/{code}/deliverables", post(shares::public_deliver))
+                .route(
+                    "/{code}/attachments",
+                    post(shares::public_upload).layer(axum::extract::DefaultBodyLimit::max(
+                        cm_domain::share::EXTERNAL_MAX_FILE_BYTES as usize + 1024 * 1024,
+                    )),
+                )
+                .route("/{code}/accept", post(shares::public_accept))
+                .route(
+                    "/{code}/attachments/{att_id}",
+                    get(shares::public_download_attachment),
+                )
+                .layer(middleware::from_fn(shares::external_headers)),
+        )
         .layer(middleware::from_fn(csrf_guard));
     // Webhooks come from Git servers, not browsers: no session, no CSRF
     // header; they are authenticated by their signature instead.

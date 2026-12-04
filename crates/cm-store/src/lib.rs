@@ -14,6 +14,7 @@ pub mod flow;
 pub mod git;
 pub mod lifecycle;
 pub mod reports;
+pub mod shares;
 pub mod work;
 
 pub use sqlx;

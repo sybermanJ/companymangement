@@ -74,7 +74,7 @@ pub(crate) fn hash_password(pw: &str) -> Result<String, ApiError> {
         })
 }
 
-fn verify_password(pw: &str, stored: &str) -> bool {
+pub(crate) fn verify_password(pw: &str, stored: &str) -> bool {
     PasswordHash::new(stored)
         .map(|h| Argon2::default().verify_password(pw.as_bytes(), &h).is_ok())
         .unwrap_or(false)
