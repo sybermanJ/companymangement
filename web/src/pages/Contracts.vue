@@ -62,7 +62,7 @@ const totals = computed(() => {
       <p class="muted">{{ seesAll ? t('lc.contractsAll') : t('lc.contractsMine') }}</p>
       <p v-if="error" class="notice error" role="alert">{{ error }}</p>
       <ContractForm v-if="creating" :members="members" @saved="(id) => { creating = false; open = id; load() }" @cancel="creating = false" />
-      <div class="layout" :class="{ withPanel: !!open }">
+      <template v-else>
         <section class="card stack" style="min-width: 0">
           <div class="row">
             <input v-model="q" type="search" :placeholder="t('lc.searchContracts')" :aria-label="t('lc.searchContracts')" style="flex: 1 1 220px" />
@@ -89,15 +89,12 @@ const totals = computed(() => {
           </div>
         </section>
         <ContractPanel v-if="open" :id="open" :members="members" @close="open = null" @changed="load" />
-      </div>
+      </template>
     </div>
   </Shell>
 </template>
 
 <style scoped>
-.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.layout.withPanel { grid-template-columns: minmax(0, 1fr) minmax(340px, 500px); }
-@media (max-width: 1000px) { .layout.withPanel { grid-template-columns: minmax(0, 1fr); } }
 .num { text-align: right; white-space: nowrap; }
 tbody tr { cursor: pointer; }
 tbody tr:hover, tbody tr.sel { background: var(--inset); }

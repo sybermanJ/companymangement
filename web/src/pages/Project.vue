@@ -157,17 +157,15 @@ const showShares = ref(false)
           </form>
         </div>
 
-        <div v-if="tab === 'plan'" class="layout" :class="{ withPanel: !!open }">
-          <div class="stack" style="min-width: 0">
-            <Gantt :items="items" :dependencies="deps" :can-manage="canManage" :scale="scale" @open="(i) => (open = i.id)" @reschedule="reschedule" />
-            <div class="legend muted small">
-              <span><i class="sw active" /> {{ t('work.legendActive') }}</span>
-              <span><i class="sw done" /> {{ t('work.legendDone') }}</span>
-              <span><i class="sw todo" /> {{ t('work.legendTodo') }}</span>
-              <span>◆ {{ t('work.milestone') }}</span>
-              <span><i class="sw today" /> {{ t('work.today') }}</span>
-              <span v-if="canManage">{{ t('work.dragHint') }}</span>
-            </div>
+        <div v-if="tab === 'plan'" class="stack" style="min-width: 0">
+          <Gantt :items="items" :dependencies="deps" :can-manage="canManage" :scale="scale" @open="(i) => (open = i.id)" @reschedule="reschedule" />
+          <div class="legend muted small">
+            <span><i class="sw active" /> {{ t('work.legendActive') }}</span>
+            <span><i class="sw done" /> {{ t('work.legendDone') }}</span>
+            <span><i class="sw todo" /> {{ t('work.legendTodo') }}</span>
+            <span>◆ {{ t('work.milestone') }}</span>
+            <span><i class="sw today" /> {{ t('work.today') }}</span>
+            <span v-if="canManage">{{ t('work.dragHint') }}</span>
           </div>
           <ItemPanel v-if="open" :item-id="open" :members="members" @close="open = null" @changed="load" />
         </div>
@@ -185,9 +183,6 @@ const showShares = ref(false)
 .stats .card { padding: 14px 16px; }
 .big { font-size: 22px; font-weight: 700; margin-top: 4px; }
 .big .muted { font-size: 14px; font-weight: 400; }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.layout.withPanel { grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); }
-@media (max-width: 1000px) { .layout.withPanel { grid-template-columns: minmax(0, 1fr); } }
 .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .sw { display: inline-block; width: 18px; height: 10px; border-radius: 3px; vertical-align: middle; }
 .sw.active { background: var(--accent-soft); border: 1px solid var(--accent); }

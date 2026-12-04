@@ -95,46 +95,44 @@ const sendRequest = () => run(async () => {
         <div class="row"><button class="primary" type="submit">{{ t('flow.send') }}</button><button type="button" @click="showReq = false">{{ t('common.cancel') }}</button></div>
       </form>
 
-      <div class="layout" :class="{ withPanel: !!open }">
-        <div class="stack" style="min-width: 0">
-          <section v-if="claimable.length" class="stack">
-            <h2>{{ t('flow.claimable') }}</h2>
-            <ul class="list">
-              <li v-for="i in claimable" :key="i.id" class="card itemrow static">
+      <div class="stack" style="min-width: 0">
+        <section v-if="claimable.length" class="stack">
+          <h2>{{ t('flow.claimable') }}</h2>
+          <ul class="list">
+            <li v-for="i in claimable" :key="i.id" class="card itemrow static">
+              <span class="muted small">{{ i.key }}</span>
+              <span class="ttl">{{ i.title }}</span>
+              <button type="button" class="primary" @click="claim(i)">{{ t('flow.claim') }}</button>
+            </li>
+          </ul>
+        </section>
+        <p v-if="!items.length && !claimable.length && !error" class="muted">{{ t('work.noMine') }}</p>
+        <section v-for="g in groups" :key="g.k" class="stack">
+          <h2>{{ t(`flow.group_${g.k}`) }}</h2>
+          <ul class="list">
+            <li v-for="i in g.list" :key="i.id">
+              <button type="button" class="card itemrow" :class="{ on: open === i.id }" @click="open = i.id">
                 <span class="muted small">{{ i.key }}</span>
                 <span class="ttl">{{ i.title }}</span>
-                <button type="button" class="primary" @click="claim(i)">{{ t('flow.claim') }}</button>
-              </li>
-            </ul>
-          </section>
-          <p v-if="!items.length && !claimable.length && !error" class="muted">{{ t('work.noMine') }}</p>
-          <section v-for="g in groups" :key="g.k" class="stack">
-            <h2>{{ t(`flow.group_${g.k}`) }}</h2>
-            <ul class="list">
-              <li v-for="i in g.list" :key="i.id">
-                <button type="button" class="card itemrow" :class="{ on: open === i.id }" @click="open = i.id">
-                  <span class="muted small">{{ i.key }}</span>
-                  <span class="ttl">{{ i.title }}</span>
-                  <span v-if="i.open_handoff" class="pill level-warn">{{ t(`flow.state_${i.open_handoff}`) }}</span>
-                  <span class="badge">{{ t(`work.s_${i.status}`) }}</span>
-                  <span class="muted small">{{ i.planned_end ?? '' }}</span>
-                  <span class="muted small">{{ hours(i.logged_minutes) }}{{ t('work.hours') }}</span>
-                </button>
-              </li>
-            </ul>
-          </section>
-          <section v-if="sent.length" class="stack">
-            <h2>{{ t('flow.sent') }}</h2>
-            <ul class="list">
-              <li v-for="h in sent" :key="h.id" class="card itemrow static">
-                <span class="muted small">{{ h.item_key }}</span>
-                <span class="ttl">{{ h.item_title }} → {{ h.to_name }}</span>
-                <span class="pill level-warn">{{ t(`flow.state_${h.state}`) }}</span>
-                <button type="button" @click="cancel(h)">{{ t('flow.cancelHandoff') }}</button>
-              </li>
-            </ul>
-          </section>
-        </div>
+                <span v-if="i.open_handoff" class="pill level-warn">{{ t(`flow.state_${i.open_handoff}`) }}</span>
+                <span class="badge">{{ t(`work.s_${i.status}`) }}</span>
+                <span class="muted small">{{ i.planned_end ?? '' }}</span>
+                <span class="muted small">{{ hours(i.logged_minutes) }}{{ t('work.hours') }}</span>
+              </button>
+            </li>
+          </ul>
+        </section>
+        <section v-if="sent.length" class="stack">
+          <h2>{{ t('flow.sent') }}</h2>
+          <ul class="list">
+            <li v-for="h in sent" :key="h.id" class="card itemrow static">
+              <span class="muted small">{{ h.item_key }}</span>
+              <span class="ttl">{{ h.item_title }} → {{ h.to_name }}</span>
+              <span class="pill level-warn">{{ t(`flow.state_${h.state}`) }}</span>
+              <button type="button" @click="cancel(h)">{{ t('flow.cancelHandoff') }}</button>
+            </li>
+          </ul>
+        </section>
         <ItemPanel v-if="open" :item-id="open" :members="members" @close="open = null" @changed="load" />
       </div>
     </div>
@@ -148,7 +146,4 @@ h2 { font-size: 16px; margin: 0; }
 .itemrow.on { border-color: var(--accent); }
 .ttl { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 textarea { padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; resize: vertical; }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.layout.withPanel { grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); }
-@media (max-width: 1000px) { .layout.withPanel { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -71,11 +71,11 @@ function saved(id: string) {
       </div>
       <p class="muted">{{ t('lc.requestsIntro') }}</p>
       <div role="tablist" class="tabs" :aria-label="t('nav.requests')">
-        <button v-for="k in views" :key="k" role="tab" type="button" :aria-selected="view === k" :class="{ on: view === k }" @click="view = k">{{ t(`lc.v_${k}`) }}</button>
+        <button v-for="k in views" :key="k" role="tab" type="button" :aria-selected="!creating && view === k" :class="{ on: !creating && view === k }" @click="view = k; creating = null">{{ t(`lc.v_${k}`) }}</button>
       </div>
       <p v-if="error" class="notice error" role="alert">{{ error }}</p>
       <RequestForm v-if="creating" :key="JSON.stringify(creating)" :members="members" :initial="creating" @saved="saved" @cancel="creating = null" />
-      <div class="layout" :class="{ withPanel: !!open }">
+      <template v-else>
         <section class="card stack" style="min-width: 0">
           <div class="row" style="justify-content: space-between">
             <input v-model="q" type="search" :placeholder="t('lc.search')" :aria-label="t('lc.search')" style="flex: 1 1 220px" />
@@ -98,15 +98,12 @@ function saved(id: string) {
           </div>
         </section>
         <RequestPanel v-if="open" :id="open" :members="members" @close="open = null" @changed="load" @open="(id) => (open = id)" @file-for="(trip) => { creating = { kind: 'reimbursement', parent: trip.id, project: trip.project_id ?? undefined, phase: trip.phase_id ?? undefined }; open = null }" />
-      </div>
+      </template>
     </div>
   </Shell>
 </template>
 
 <style scoped>
-.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.layout.withPanel { grid-template-columns: minmax(0, 1fr) minmax(340px, 480px); }
-@media (max-width: 1000px) { .layout.withPanel { grid-template-columns: minmax(0, 1fr); } }
 .num { text-align: right; white-space: nowrap; }
 tbody tr { cursor: pointer; }
 tbody tr:hover, tbody tr.sel { background: var(--inset); }

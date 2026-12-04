@@ -16,6 +16,8 @@ const phases = ref<Item[]>([])
 const error = ref('')
 const busy = ref(false)
 const files = ref<File[]>([])
+const travellerQuery = ref('')
+const pickerOpen = ref(false)
 
 const c = props.claim
 const f = reactive({
@@ -54,9 +56,30 @@ async function loadPhases() {
 }
 watch(() => f.project_id, loadPhases)
 
-function toggleTraveller(id: string, on: boolean) {
-  f.travellers = on ? [...new Set([...f.travellers, id])] : f.travellers.filter((x) => x !== id)
+const active = computed(() => props.members.filter((m) => m.status === 'active'))
+const selectedTravellers = computed(() =>
+  f.travellers
+    .map((id) => active.value.find((m) => m.user_id === id))
+    .filter((m): m is Member => !!m),
+)
+const filteredMembers = computed(() => {
+  const q = travellerQuery.value.trim().toLowerCase()
+  if (!q) return active.value
+  return active.value.filter(
+    (m) => m.display_name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q),
+  )
+})
+function toggleTraveller(id: string) {
+  if (f.travellers.includes(id)) {
+    f.travellers = f.travellers.filter((x) => x !== id)
+  } else {
+    f.travellers = [...f.travellers, id]
+  }
 }
+function closePickerLater() {
+  setTimeout(() => { pickerOpen.value = false }, 150)
+}
+
 async function save(submit: boolean) {
   error.value = ''
   busy.value = true
@@ -78,12 +101,14 @@ async function save(submit: boolean) {
     busy.value = false
   }
 }
-const active = computed(() => props.members.filter((m) => m.status === 'active'))
 </script>
 
 <template>
   <form class="card stack" @submit.prevent="save(true)">
-    <h2>{{ c ? `${c.key} ${t('lc.edit')}` : t('lc.newRequest') }}</h2>
+    <div class="row" style="justify-content: space-between; align-items: center">
+      <h2>{{ c ? `${c.key} ${t('lc.edit')}` : t('lc.newRequest') }}</h2>
+      <button type="button" @click="emit('cancel')">← {{ t('ui.backToList') }}</button>
+    </div>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <div class="row">
       <label class="field">{{ t('lc.kind') }}
@@ -110,9 +135,37 @@ const active = computed(() => props.members.filter((m) => m.status === 'active')
         <label class="field">{{ t('lc.depart') }}<input v-model="f.depart_on" type="date" required /></label>
         <label class="field">{{ t('lc.return_on') }}<input v-model="f.return_on" type="date" required :min="f.depart_on" /></label>
       </div>
-      <div class="field">{{ t('lc.travellers') }}
-        <div class="row chips">
-          <label v-for="m in active" :key="m.user_id" class="chip"><input type="checkbox" :checked="f.travellers.includes(m.user_id)" @change="toggleTraveller(m.user_id, ($event.target as HTMLInputElement).checked)" /> {{ m.display_name }}</label>
+      <div class="field">
+        <span>{{ t('lc.travellers') }} <span v-if="selectedTravellers.length" class="muted small">({{ selectedTravellers.length }})</span></span>
+        <div class="tag-box">
+          <span v-for="m in selectedTravellers" :key="m.user_id" class="tag-chip">
+            {{ m.display_name }}
+            <button type="button" class="tag-x" :aria-label="t('work.delete')" @click="toggleTraveller(m.user_id)">×</button>
+          </span>
+          <span v-if="!selectedTravellers.length" class="muted small">{{ t('ui.noTravellers') }}</span>
+        </div>
+        <div class="picker">
+          <input
+            v-model="travellerQuery"
+            type="search"
+            :placeholder="t('ui.searchTravellers')"
+            @focus="pickerOpen = true"
+            @blur="closePickerLater"
+          />
+          <ul v-if="pickerOpen" class="picker-menu" role="listbox">
+            <li v-for="m in filteredMembers" :key="m.user_id">
+              <button
+                type="button"
+                class="picker-opt"
+                :class="{ picked: f.travellers.includes(m.user_id) }"
+                @mousedown.prevent="toggleTraveller(m.user_id)"
+              >
+                <span>{{ f.travellers.includes(m.user_id) ? '✓ ' : '' }}{{ m.display_name }}</span>
+                <span class="muted small">{{ m.email }}</span>
+              </button>
+            </li>
+            <li v-if="!filteredMembers.length" class="muted small picker-empty">{{ t('ui.noMatch') }}</li>
+          </ul>
         </div>
       </div>
     </fieldset>
@@ -150,9 +203,17 @@ const active = computed(() => props.members.filter((m) => m.status === 'active')
 textarea { padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; resize: vertical; }
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 0; }
 legend { padding: 0 6px; color: var(--text-3); font-size: 13px; }
-.chips { gap: 6px 14px; }
-.chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
-.chip input { height: auto; }
+.small { font-size: 12px; }
+.tag-box { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 32px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); }
+.tag-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 500; }
+.tag-x { border: 0; background: transparent; color: inherit; height: auto; padding: 0 2px; font-size: 14px; line-height: 1; cursor: pointer; }
+.picker { position: relative; }
+.picker input { width: 100%; }
+.picker-menu { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; list-style: none; margin: 0; padding: 4px; max-height: 190px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); display: flex; flex-direction: column; gap: 2px; }
+.picker-opt { width: 100%; height: auto; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; }
+.picker-opt:hover { background: var(--inset); }
+.picker-opt.picked { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.picker-empty { padding: 8px 10px; }
 .lines input, .lines select { width: 100%; }
 .lines td { padding: 4px; }
 .num { text-align: right; }
