@@ -293,6 +293,7 @@ async fn step_people(
 ) -> Result<Vec<Uuid>> {
     Ok(match s.kind.as_str() {
         "phase_manager" => match (phase.and_then(|p| p.holder_user_id), project) {
+            (Some(h), Some(p)) if h == applicant && p.owner_id != applicant => vec![p.owner_id],
             (Some(h), _) => vec![h],
             (None, Some(p)) => vec![p.owner_id],
             _ => vec![],
@@ -341,6 +342,35 @@ async fn get_approval(t: &mut TenantTx, id: Uuid) -> Result<ApprovalRow> {
     .fetch_optional(&mut *t.tx)
     .await?
     .ok_or(StoreError::NotFound)
+}
+
+async fn lock_approval(t: &mut TenantTx, id: Uuid) -> Result<ApprovalRow> {
+    sqlx::query_as::<_, ApprovalRow>(
+        "SELECT id, subject, subject_id, steps, current_step, state, round, created_at, decided_at
+         FROM approval WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *t.tx)
+    .await?
+    .ok_or(StoreError::NotFound)
+}
+
+async fn lock_claim(t: &mut TenantTx, id: Uuid) -> Result<()> {
+    sqlx::query_as::<_, (Uuid,)>("SELECT id FROM claim WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *t.tx)
+        .await?
+        .ok_or(StoreError::NotFound)?;
+    Ok(())
+}
+
+async fn lock_contract(t: &mut TenantTx, id: Uuid) -> Result<()> {
+    sqlx::query_as::<_, (Uuid,)>("SELECT id FROM contract WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *t.tx)
+        .await?
+        .ok_or(StoreError::NotFound)?;
+    Ok(())
 }
 
 /// People the approval is waiting for (empty when it is finished).
@@ -422,23 +452,25 @@ async fn start_approval(t: &mut TenantTx, s: &Subject<'_>) -> Result<(Uuid, Outc
             label: rs.label.clone(),
             users: step_people(t, rs, s.applicant, s.project.as_ref(), s.phase.as_ref()).await?,
             skipped: false,
+            substituted: false,
         });
     }
     let fallback = admin_people(t).await?;
-    let first = approval::prepare(&mut steps, s.applicant, &fallback);
+    let Some(first) = approval::prepare(&mut steps, s.applicant, &fallback) else {
+        return Err(StoreError::Invalid(
+            "no approver available other than the applicant",
+        ));
+    };
     let (round,): (i32,) =
         sqlx::query_as("SELECT COALESCE(max(round), 0) + 1 FROM approval WHERE subject_id = $1")
             .bind(s.id)
             .fetch_one(&mut *t.tx)
             .await?;
     let id = Uuid::now_v7();
-    let (state, current, outcome) = match first {
-        Some(i) => ("pending", i, Outcome::Next(i)),
-        None => ("approved", steps.len(), Outcome::Approved),
-    };
+    let (state, current, outcome) = ("pending", first, Outcome::Next(first));
     sqlx::query(
         "INSERT INTO approval (id, tenant_id, subject, subject_id, route_id, steps, current_step, state, round, decided_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $8 = 'pending' THEN NULL ELSE now() END)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL)",
     )
     .bind(id)
     .bind(t.tenant_id)
@@ -453,7 +485,19 @@ async fn start_approval(t: &mut TenantTx, s: &Subject<'_>) -> Result<(Uuid, Outc
     .await?;
     log_action(t, s.id, Some(id), None, s.applicant, "submit", None, "").await?;
     for (i, st) in steps.iter().enumerate() {
-        if st.skipped {
+        if st.substituted {
+            log_action(
+                t,
+                s.id,
+                Some(id),
+                i32::try_from(i).ok(),
+                s.applicant,
+                "substituted",
+                None,
+                "",
+            )
+            .await?;
+        } else if st.skipped {
             log_action(
                 t,
                 s.id,
@@ -467,9 +511,7 @@ async fn start_approval(t: &mut TenantTx, s: &Subject<'_>) -> Result<(Uuid, Outc
             .await?;
         }
     }
-    if let Some(i) = first {
-        notify_approvers(t, &steps[i].users, s).await?;
-    }
+    notify_approvers(t, &steps[first].users, s).await?;
     Ok((id, outcome))
 }
 
@@ -502,19 +544,23 @@ async fn decide(
     note: &str,
     s: &Subject<'_>,
 ) -> Result<Outcome> {
-    let a = get_approval(t, approval_id).await?;
+    let a = lock_approval(t, approval_id).await?;
     if a.state != "pending" {
         return Err(StoreError::Invalid("this approval is finished"));
     }
     let mut steps = steps_of(&a);
     let current = usize::try_from(a.current_step).unwrap_or(0);
-    let outcome = approval::act(&mut steps, current, actor, action).map_err(|e| match e {
-        approval::ApprovalError::NotYourTurn => {
-            StoreError::Invalid("this approval is not waiting for you")
-        }
-        approval::ApprovalError::SelfTarget => StoreError::Invalid("choose someone else"),
-        approval::ApprovalError::Finished => StoreError::Invalid("this approval is finished"),
-    })?;
+    let outcome =
+        approval::act(&mut steps, current, actor, s.applicant, action).map_err(|e| match e {
+            approval::ApprovalError::NotYourTurn => {
+                StoreError::Invalid("this approval is not waiting for you")
+            }
+            approval::ApprovalError::SelfTarget => StoreError::Invalid("choose someone else"),
+            approval::ApprovalError::ApplicantNotAllowed => {
+                StoreError::Invalid("the applicant cannot approve their own request")
+            }
+            approval::ApprovalError::Finished => StoreError::Invalid("this approval is finished"),
+        })?;
     if matches!(action, Action::Return | Action::Reject) && note.trim().is_empty() {
         return Err(StoreError::Invalid("a reason is required"));
     }
@@ -639,7 +685,7 @@ pub async fn approval_view(t: &mut TenantTx, id: Option<Uuid>) -> Result<Value> 
         for u in &s.users {
             names.push(json!({ "id": u, "name": display_name(t, *u).await? }));
         }
-        out.push(json!({ "index": i, "kind": s.kind, "label": s.label, "users": names, "skipped": s.skipped }));
+        out.push(json!({ "index": i, "kind": s.kind, "label": s.label, "users": names, "skipped": s.skipped, "substituted": s.substituted }));
     }
     Ok(
         json!({ "id": a.id, "state": a.state, "current_step": a.current_step, "round": a.round, "steps": out }),
@@ -930,6 +976,7 @@ async fn claim_subject(t: &mut TenantTx, c: &ClaimRow) -> Result<Subject<'static
 }
 
 pub async fn submit_claim(t: &mut TenantTx, actor: Uuid, id: Uuid) -> Result<ClaimRow> {
+    lock_claim(t, id).await?;
     let c = get_claim(t, id).await?;
     if c.applicant_id != actor {
         return Err(StoreError::Invalid(
@@ -1018,6 +1065,7 @@ pub async fn decide_claim(
     action: Action,
     note: &str,
 ) -> Result<ClaimRow> {
+    lock_claim(t, id).await?;
     let c = get_claim(t, id).await?;
     if c.status != "in_approval" {
         return Err(StoreError::Invalid(
@@ -1047,6 +1095,7 @@ pub async fn decide_claim(
 }
 
 pub async fn cancel_claim(t: &mut TenantTx, actor: Uuid, id: Uuid, note: &str) -> Result<ClaimRow> {
+    lock_claim(t, id).await?;
     let c = get_claim(t, id).await?;
     if c.applicant_id != actor {
         return Err(StoreError::Invalid(
@@ -1080,6 +1129,7 @@ pub async fn pay_claim(
     reference: &str,
     note: &str,
 ) -> Result<ClaimRow> {
+    lock_claim(t, id).await?;
     let c = get_claim(t, id).await?;
     if c.kind == "trip" {
         return Err(StoreError::Invalid(
@@ -1117,6 +1167,7 @@ pub async fn pay_claim(
 
 /// The applicant confirms the money arrived (or a trip is finished).
 pub async fn close_claim(t: &mut TenantTx, actor: Uuid, id: Uuid, note: &str) -> Result<ClaimRow> {
+    lock_claim(t, id).await?;
     let c = get_claim(t, id).await?;
     if c.applicant_id != actor {
         return Err(StoreError::Invalid(
@@ -1584,6 +1635,7 @@ async fn contract_subject(t: &mut TenantTx, c: &ContractRow) -> Result<Subject<'
 }
 
 pub async fn submit_contract(t: &mut TenantTx, actor: Uuid, id: Uuid) -> Result<ContractRow> {
+    lock_contract(t, id).await?;
     let c = get_contract(t, id).await?;
     if !may_edit_contract(&c, actor) {
         return Err(StoreError::Invalid("only the contract owner can submit it"));
@@ -1616,6 +1668,7 @@ pub async fn decide_contract(
     action: Action,
     note: &str,
 ) -> Result<ContractRow> {
+    lock_contract(t, id).await?;
     let c = get_contract(t, id).await?;
     if c.status != "in_approval" {
         return Err(StoreError::Invalid(
@@ -1657,6 +1710,7 @@ pub async fn set_contract_status(
     signed_on: Option<NaiveDate>,
     note: &str,
 ) -> Result<ContractRow> {
+    lock_contract(t, id).await?;
     let c = get_contract(t, id).await?;
     let ok = match (c.status.as_str(), status) {
         ("approved", "signed") => signed_on.is_some(),

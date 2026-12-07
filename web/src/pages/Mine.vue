@@ -32,6 +32,12 @@ async function load() {
   claimable.value = d.claimable
   sent.value = d.sent_handoffs
 }
+async function onPanelChanged() {
+  await load()
+  if (open.value && !items.value.some((i) => i.id === open.value)) {
+    open.value = null
+  }
+}
 onMounted(async () => {
   try {
     await load()
@@ -133,7 +139,7 @@ const sendRequest = () => run(async () => {
             </li>
           </ul>
         </section>
-        <ItemPanel v-if="open" :item-id="open" :members="members" @close="open = null" @changed="load" />
+        <ItemPanel v-if="open" :item-id="open" :members="members" @close="open = null" @changed="onPanelChanged" />
       </div>
     </div>
   </Shell>

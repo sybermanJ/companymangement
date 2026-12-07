@@ -78,13 +78,29 @@ async function addItem() {
   }
 }
 const dep = reactive({ from_item: '', to_item: '' })
+const depError = ref('')
+const depNotice = ref('')
+const depSame = computed(() => !!dep.from_item && dep.from_item === dep.to_item)
+const depDup = computed(() => !!dep.from_item && !!dep.to_item && deps.value.some((d) => d.from_item === dep.from_item && d.to_item === dep.to_item))
 async function addDep() {
-  error.value = ''
+  depError.value = ''
+  depNotice.value = ''
+  if (depSame.value) {
+    depError.value = t('ui.depSelf')
+    return
+  }
+  if (depDup.value) {
+    depError.value = t('ui.depExists')
+    return
+  }
   try {
     await api.post('/dependencies', { ...dep })
+    dep.from_item = ''
+    dep.to_item = ''
+    depNotice.value = t('ui.depAdded')
     await load()
   } catch (e) {
-    error.value = errorText(e, t)
+    depError.value = errorText(e, t)
   }
 }
 const showForms = ref(false)
@@ -148,13 +164,17 @@ const showShares = ref(false)
           </form>
           <form class="row" @submit.prevent="addDep">
             <label class="field" style="flex: 1 1 200px">{{ t('work.depFrom') }}
-              <select v-model="dep.from_item" required><option v-for="i in items" :key="i.id" :value="i.id">{{ i.key }} {{ i.title }}</option></select>
+              <select v-model="dep.from_item" required @change="depError = ''; depNotice = ''"><option value="" disabled>{{ t('org.choose') }}</option><option v-for="i in items" :key="i.id" :value="i.id">{{ i.key }} {{ i.title }}</option></select>
             </label>
             <label class="field" style="flex: 1 1 200px">{{ t('work.depTo') }}
-              <select v-model="dep.to_item" required><option v-for="i in items" :key="i.id" :value="i.id">{{ i.key }} {{ i.title }}</option></select>
+              <select v-model="dep.to_item" required @change="depError = ''; depNotice = ''"><option value="" disabled>{{ t('org.choose') }}</option><option v-for="i in items" :key="i.id" :value="i.id">{{ i.key }} {{ i.title }}</option></select>
             </label>
-            <button type="submit" style="align-self: flex-end">{{ t('work.addDep') }}</button>
+            <button type="submit" style="align-self: flex-end" :disabled="!dep.from_item || !dep.to_item || depSame || depDup">{{ t('work.addDep') }}</button>
           </form>
+          <p v-if="depSame" class="notice warn small" role="status">{{ t('ui.depSelf') }}</p>
+          <p v-else-if="depDup" class="notice warn small" role="status">{{ t('ui.depExists') }}</p>
+          <p v-else-if="depError" class="notice error small" role="alert">{{ depError }}</p>
+          <p v-else-if="depNotice" class="notice ok small" role="status">{{ depNotice }}</p>
         </div>
 
         <div v-if="tab === 'plan'" class="stack" style="min-width: 0">

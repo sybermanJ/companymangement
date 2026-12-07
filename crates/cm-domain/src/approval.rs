@@ -15,9 +15,12 @@ pub struct Step {
     #[serde(default)]
     pub label: String,
     pub users: Vec<Uuid>,
-    /// Set when the step was passed without a decision (the applicant was its only approver).
+    /// Set when the step was passed without a decision (only when no other approver exists at all).
     #[serde(default)]
     pub skipped: bool,
+    /// Set when the original approver was the applicant and fallback admins stepped in.
+    #[serde(default)]
+    pub substituted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,33 +50,39 @@ pub enum ApprovalError {
     NotYourTurn,
     #[error("cannot pass the step to yourself")]
     SelfTarget,
+    #[error("the applicant cannot approve their own request")]
+    ApplicantNotAllowed,
     #[error("approval is finished")]
     Finished,
 }
 
 /// Removes the applicant from each step (nobody approves their own request).
-/// A step left empty falls back to `fallback` minus the applicant; if that is
-/// empty too and the applicant was the only possible approver, the step is
-/// marked skipped. Returns the index of the first step that needs someone.
+/// A step left empty — including when the applicant was its only approver —
+/// falls back to `fallback` minus the applicant instead of being skipped, so
+/// an independent reviewer still checks the step before later stages such as
+/// Finance. Only when `fallback` also has nobody other than the applicant is
+/// the step marked skipped. Returns the index of the first open step, or `None`
+/// if no non-applicant approver exists anywhere in the route.
 pub fn prepare(steps: &mut [Step], applicant: Uuid, fallback: &[Uuid]) -> Option<usize> {
+    let mut fb: Vec<Uuid> = fallback
+        .iter()
+        .copied()
+        .filter(|u| *u != applicant)
+        .collect();
+    fb.sort();
+    fb.dedup();
+
     for s in steps.iter_mut() {
         s.users.sort();
         s.users.dedup();
         let had_applicant = s.users.contains(&applicant);
         s.users.retain(|u| *u != applicant);
         if s.users.is_empty() {
-            let mut f: Vec<Uuid> = fallback
-                .iter()
-                .copied()
-                .filter(|u| *u != applicant)
-                .collect();
-            f.sort();
-            f.dedup();
-            if f.is_empty() || had_applicant {
-                // The applicant approves this level themselves: record it as passed.
-                s.skipped = true;
+            if !fb.is_empty() {
+                s.users = fb.clone();
+                s.substituted = had_applicant;
             } else {
-                s.users = f;
+                s.skipped = true;
             }
         }
     }
@@ -85,13 +94,18 @@ fn first_open(steps: &[Step], from: usize) -> Option<usize> {
 }
 
 /// Applies one action by `actor` to the waiting step `current`.
+/// `applicant` is always barred from acting or being introduced via Delegate/Forward.
 pub fn act(
     steps: &mut Vec<Step>,
     current: usize,
     actor: Uuid,
+    applicant: Uuid,
     action: Action,
 ) -> Result<Outcome, ApprovalError> {
     let step = steps.get(current).ok_or(ApprovalError::Finished)?;
+    if actor == applicant {
+        return Err(ApprovalError::ApplicantNotAllowed);
+    }
     if !step.users.contains(&actor) {
         return Err(ApprovalError::NotYourTurn);
     }
@@ -106,6 +120,9 @@ pub fn act(
             if to == actor {
                 return Err(ApprovalError::SelfTarget);
             }
+            if to == applicant {
+                return Err(ApprovalError::ApplicantNotAllowed);
+            }
             let s = &mut steps[current];
             s.users = vec![to];
             Ok(Outcome::Next(current))
@@ -114,6 +131,9 @@ pub fn act(
             if to == actor {
                 return Err(ApprovalError::SelfTarget);
             }
+            if to == applicant {
+                return Err(ApprovalError::ApplicantNotAllowed);
+            }
             steps.insert(
                 current + 1,
                 Step {
@@ -121,6 +141,7 @@ pub fn act(
                     label: String::new(),
                     users: vec![to],
                     skipped: false,
+                    substituted: false,
                 },
             );
             Ok(Outcome::Next(current + 1))
@@ -150,6 +171,7 @@ mod tests {
             label: String::new(),
             users: users.iter().map(|x| u(*x)).collect(),
             skipped: false,
+            substituted: false,
         }
     }
 
@@ -158,20 +180,43 @@ mod tests {
         let mut s = vec![step("project_manager", &[2]), step("finance", &[3, 4])];
         assert_eq!(prepare(&mut s, u(1), &[u(9)]), Some(0));
         assert_eq!(
-            act(&mut s, 0, u(3), Action::Approve),
+            act(&mut s, 0, u(3), u(1), Action::Approve),
             Err(ApprovalError::NotYourTurn)
         );
-        assert_eq!(act(&mut s, 0, u(2), Action::Approve), Ok(Outcome::Next(1)));
-        assert_eq!(act(&mut s, 1, u(4), Action::Approve), Ok(Outcome::Approved));
+        assert_eq!(
+            act(&mut s, 0, u(2), u(1), Action::Approve),
+            Ok(Outcome::Next(1))
+        );
+        assert_eq!(
+            act(&mut s, 1, u(4), u(1), Action::Approve),
+            Ok(Outcome::Approved)
+        );
     }
 
     #[test]
     fn applicant_never_approves_own_request() {
-        // The PM files their own claim: the PM step is passed, Finance decides.
+        // The PM files their own claim: the PM step is NOT skipped; a non-applicant
+        // fallback admin substitutes for that step before Finance decides.
         let mut s = vec![step("project_manager", &[1]), step("finance", &[1, 3])];
-        assert_eq!(prepare(&mut s, u(1), &[u(9)]), Some(1));
-        assert!(s[0].skipped);
+        assert_eq!(prepare(&mut s, u(1), &[u(9)]), Some(0));
+        assert!(!s[0].skipped);
+        assert!(s[0].substituted);
+        assert_eq!(s[0].users, vec![u(9)]);
+        assert!(!s[1].substituted);
         assert_eq!(s[1].users, vec![u(3)]);
+    }
+
+    #[test]
+    fn single_step_applicant_uses_fallback_or_has_no_open_step() {
+        let mut s = vec![step("user", &[1])];
+        assert_eq!(prepare(&mut s, u(1), &[u(9)]), Some(0));
+        assert!(!s[0].skipped);
+        assert!(s[0].substituted);
+        assert_eq!(s[0].users, vec![u(9)]);
+
+        // When no other fallback admin exists at all, no open step remains (store rejects submit).
+        let mut solo = vec![step("user", &[1])];
+        assert_eq!(prepare(&mut solo, u(1), &[u(1)]), None);
     }
 
     #[test]
@@ -186,39 +231,76 @@ mod tests {
         let mut s = vec![step("project_manager", &[2]), step("finance", &[3])];
         prepare(&mut s, u(1), &[]);
         assert_eq!(
-            act(&mut s, 0, u(2), Action::Forward(u(5))),
+            act(&mut s, 0, u(2), u(1), Action::Forward(u(5))),
             Ok(Outcome::Next(1))
         );
         assert_eq!(s.len(), 3);
-        assert_eq!(act(&mut s, 1, u(5), Action::Approve), Ok(Outcome::Next(2)));
-        assert_eq!(act(&mut s, 2, u(3), Action::Approve), Ok(Outcome::Approved));
+        assert_eq!(
+            act(&mut s, 1, u(5), u(1), Action::Approve),
+            Ok(Outcome::Next(2))
+        );
+        assert_eq!(
+            act(&mut s, 2, u(3), u(1), Action::Approve),
+            Ok(Outcome::Approved)
+        );
     }
 
     #[test]
     fn delegate_hands_the_step_over() {
         let mut s = vec![step("project_manager", &[2])];
         assert_eq!(
-            act(&mut s, 0, u(2), Action::Delegate(u(6))),
+            act(&mut s, 0, u(2), u(1), Action::Delegate(u(6))),
             Ok(Outcome::Next(0))
         );
         assert_eq!(
-            act(&mut s, 0, u(2), Action::Approve),
+            act(&mut s, 0, u(2), u(1), Action::Approve),
             Err(ApprovalError::NotYourTurn)
         );
-        assert_eq!(act(&mut s, 0, u(6), Action::Approve), Ok(Outcome::Approved));
         assert_eq!(
-            act(&mut s, 0, u(6), Action::Delegate(u(6))),
+            act(&mut s, 0, u(6), u(1), Action::Approve),
+            Ok(Outcome::Approved)
+        );
+        assert_eq!(
+            act(&mut s, 0, u(6), u(1), Action::Delegate(u(6))),
             Err(ApprovalError::SelfTarget)
+        );
+    }
+
+    #[test]
+    fn cannot_delegate_or_forward_to_applicant() {
+        let mut s = vec![step("project_manager", &[2]), step("finance", &[3])];
+        assert_eq!(
+            act(&mut s, 0, u(2), u(1), Action::Delegate(u(1))),
+            Err(ApprovalError::ApplicantNotAllowed)
+        );
+        assert_eq!(
+            act(&mut s, 0, u(2), u(1), Action::Forward(u(1))),
+            Err(ApprovalError::ApplicantNotAllowed)
+        );
+        // Original step remains intact after rejected attempts.
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].users, vec![u(2)]);
+        // Even if the applicant were somehow listed, they cannot act.
+        let mut bad = vec![step("user", &[1])];
+        assert_eq!(
+            act(&mut bad, 0, u(1), u(1), Action::Approve),
+            Err(ApprovalError::ApplicantNotAllowed)
         );
     }
 
     #[test]
     fn return_and_reject() {
         let mut s = vec![step("finance", &[3])];
-        assert_eq!(act(&mut s, 0, u(3), Action::Return), Ok(Outcome::Returned));
-        assert_eq!(act(&mut s, 0, u(3), Action::Reject), Ok(Outcome::Rejected));
         assert_eq!(
-            act(&mut s, 1, u(3), Action::Approve),
+            act(&mut s, 0, u(3), u(1), Action::Return),
+            Ok(Outcome::Returned)
+        );
+        assert_eq!(
+            act(&mut s, 0, u(3), u(1), Action::Reject),
+            Ok(Outcome::Rejected)
+        );
+        assert_eq!(
+            act(&mut s, 1, u(3), u(1), Action::Approve),
             Err(ApprovalError::Finished)
         );
     }

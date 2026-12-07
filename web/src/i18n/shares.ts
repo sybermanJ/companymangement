@@ -114,6 +114,13 @@ const zhCN = {
     tabTrip: '预订与报销',
     tabMilestones: '付款节点',
     missingDeliverablesHint: '还有 {n} 项必填交付物未提交',
+    depExists: '这两个任务之间已存在该依赖关系',
+    depSelf: '任务不能依赖自身',
+    depAdded: '已添加依赖关系',
+    deliverablesMissing: '还有必填交付物未提交，请先在「交付与代码」中提交后再标记完成',
+    invalidTransition: '当前状态不能直接切换到该状态',
+    applicantNotAllowed: '不能将审批转交或加签给申请人本人',
+    noApproverAvailable: '审批流程中没有除申请人以外的可用审批人，请先在组织管理中添加其他管理员或调整审批流程',
   },
 }
 
@@ -230,6 +237,13 @@ const zhTW = {
     tabTrip: '預訂與報銷',
     tabMilestones: '付款節點',
     missingDeliverablesHint: '還有 {n} 項必填交付物尚未提交',
+    depExists: '這兩個任務之間已存在該依賴關係',
+    depSelf: '任務不能依賴自身',
+    depAdded: '已新增依賴關係',
+    deliverablesMissing: '還有必填交付物未提交，請先在「交付與程式碼」中提交後再標記完成',
+    invalidTransition: '目前狀態無法直接切換到該狀態',
+    applicantNotAllowed: '不能將審批轉交或加簽給申請人本人',
+    noApproverAvailable: '審批流程中沒有除申請人以外的可用審批人，請先在組織管理中新增其他管理員或調整審批流程',
   },
 }
 
@@ -346,6 +360,13 @@ const en = {
     tabTrip: 'Bookings & Costs',
     tabMilestones: 'Milestones',
     missingDeliverablesHint: '{n} required deliverable(s) pending',
+    depExists: 'This dependency already exists between the selected items',
+    depSelf: 'An item cannot depend on itself',
+    depAdded: 'Dependency added',
+    deliverablesMissing: 'Required deliverables are still missing. Submit them under Deliverables before marking done.',
+    invalidTransition: 'Cannot switch directly to that status from the current status',
+    applicantNotAllowed: 'Cannot delegate or forward an approval to the applicant',
+    noApproverAvailable: 'No approver other than the applicant is available in this route. Add another admin or adjust the approval route first.',
   },
 }
 
@@ -462,6 +483,13 @@ const ja = {
     tabTrip: '手配・精算',
     tabMilestones: '支払節点',
     missingDeliverablesHint: '必須成果物が {n} 件未提出です',
+    depExists: 'この2つのタスク間には既に同じ依存関係が存在します',
+    depSelf: 'タスク自身を依存先にすることはできません',
+    depAdded: '依存関係を追加しました',
+    deliverablesMissing: '必須成果物が未提出です。「成果物・Git」タブで提出してから完了にしてください',
+    invalidTransition: '現在のステータスから直接そのステータスへ変更できません',
+    applicantNotAllowed: '申請者本人への委任や追加承認はできません',
+    noApproverAvailable: '承認ルートに申請者以外の承認者がいません。別の管理者を追加するか、承認ルートを見直してください。',
   },
 }
 

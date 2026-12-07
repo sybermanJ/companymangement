@@ -422,11 +422,11 @@ pub async fn set_status(
     }
     let shortfalls = cm_store::flow::shortfalls(&mut t, &item).await?;
     wi::transition(from, to, shortfalls, overriding).map_err(|e| {
-        ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid_transition",
-            e.to_string(),
-        )
+        let code = match e {
+            wi::StatusError::DeliverablesMissing(_) => "deliverables_missing",
+            wi::StatusError::NotAllowed { .. } => "invalid_transition",
+        };
+        ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, e.to_string())
     })?;
     let row = w::set_status(&mut t, c.user, id, b.version, to, b.note.as_deref()).await?;
     t.commit().await?;

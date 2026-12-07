@@ -156,7 +156,7 @@ function addMilestone() {
 
             <aside class="col-side stack">
               <h3>{{ t('lc.approvalTitle') }}</h3>
-              <ApprovalTrail :approval="d.approval" :actions="d.actions" :my-turn="myTurn" :members="members" :me="myId" @decide="(b) => run(() => api.post(`/contracts/${c!.id}/decide`, b), t('lc.decided'))" />
+              <ApprovalTrail :approval="d.approval" :actions="d.actions" :my-turn="myTurn" :members="members" :me="myId" :applicant="c.owner_id" @decide="(b) => run(() => api.post(`/contracts/${c!.id}/decide`, b), t('lc.decided'))" />
             </aside>
           </div>
 

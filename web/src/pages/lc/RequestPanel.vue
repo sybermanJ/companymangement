@@ -171,7 +171,7 @@ const fmtDate = (s: string | null) => s ?? '—'
             <!-- Right: Approval trail & decision panel always visible side-by-side -->
             <aside class="col-side stack">
               <h3>{{ t('lc.approvalTitle') }}</h3>
-              <ApprovalTrail :approval="d.approval" :actions="d.actions" :my-turn="myTurn" :members="members" :me="myId" @decide="decide" />
+              <ApprovalTrail :approval="d.approval" :actions="d.actions" :my-turn="myTurn" :members="members" :me="myId" :applicant="c.applicant_id" @decide="decide" />
             </aside>
           </div>
 

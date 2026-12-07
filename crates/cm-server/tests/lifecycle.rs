@@ -456,13 +456,27 @@ async fn expense_request_lifecycle() {
     .await;
     assert_eq!(pf.json["expenses"]["total_minor"], 180_000);
 
-    // The PM files on a phase without a manager: their own step is passed, Finance decides.
+    // The PM files on a phase without a manager: their own step is NOT skipped;
+    // an independent admin substitutes for step 0 before Finance decides step 1.
     let own = call(&app, "POST", "/api/v1/claims", Some(&pm), Some(json!({
         "kind": "purchase", "project_id": pid, "phase_id": bare_phase, "title": "测试服务器", "justification": "实施环境",
         "currency": "CNY", "lines": [{ "category": "equipment", "amount_minor": 50_000 }], "submit": true
     }))).await;
+    assert_eq!(own.json["status"], "in_approval", "{:?}", own.json);
     assert!(!waiting(&own).contains(&pm_id), "{:?}", own.json);
-    assert!(waiting(&own).contains(&fin_id));
+    assert!(!waiting(&own).contains(&fin_id), "{:?}", own.json);
+    let own_id = id(&own);
+    let own_step1 = decide(&app, &admin, &own_id, json!({ "action": "approve" })).await;
+    assert_eq!(
+        own_step1.json["status"], "in_approval",
+        "{:?}",
+        own_step1.json
+    );
+    assert!(
+        waiting(&own_step1).contains(&fin_id),
+        "{:?}",
+        own_step1.json
+    );
 
     // A big-payment route: above 1,000,000.00 the stranger signs off before Finance.
     let r = call(&app, "POST", "/api/v1/approval-routes", Some(&fin), Some(json!({ "subject": "payment", "name": "大额", "min_amount_minor": 100_000_000, "steps": [{ "kind": "user", "user_id": stranger_id }, { "kind": "finance" }] }))).await;
@@ -530,8 +544,17 @@ async fn contracts_with_files_milestones_and_visibility() {
     assert_eq!(c.status, StatusCode::CREATED, "{:?}", c.json);
     let ct = id(&c);
     assert!(c.json["key"].as_str().unwrap_or("").starts_with("CT-"));
-    // The PM is the owner: the PM step is passed; Finance (the admin) decides, then the admin step.
+    // The PM is the owner: step 0 is substituted by admin (not skipped), then Finance, then admin.
     assert_eq!(c.json["status"], "in_approval");
+    let r = call(
+        &app,
+        "POST",
+        &format!("/api/v1/contracts/{ct}/decide"),
+        Some(&admin),
+        Some(json!({ "action": "approve" })),
+    )
+    .await;
+    assert_eq!(r.json["status"], "in_approval", "{:?}", r.json);
     let r = call(
         &app,
         "POST",
@@ -682,4 +705,283 @@ async fn contracts_with_files_milestones_and_visibility() {
         "{tl}"
     );
     assert_eq!(pf.json["contracts"].as_array().map(Vec::len), Some(1));
+}
+
+#[tokio::test]
+async fn approval_blocks_self_delegate_forward_and_serializes_concurrent_actions() {
+    let Some(app) = app().await else { return };
+    let (admin, dev, dev_id) = company(&app).await;
+    let (approver1, ap1_id) = member(&app, &admin, "审批甲").await;
+    let (approver2, ap2_id) = member(&app, &admin, "审批乙").await;
+
+    // Route with two candidate approvers on step 0 so we can test concurrent decisions.
+    let rt = call(
+        &app,
+        "POST",
+        "/api/v1/approval-routes",
+        Some(&admin),
+        Some(json!({
+            "subject": "reimbursement",
+            "name": "并发与防自审测试",
+            "min_amount_minor": 0,
+            "steps": [
+                { "kind": "user", "user_id": ap1_id, "label": "初审" },
+                { "kind": "user", "user_id": ap2_id, "label": "复审" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(rt.status, StatusCode::CREATED, "{:?}", rt.json);
+
+    let r = call(
+        &app,
+        "POST",
+        "/api/v1/claims",
+        Some(&dev),
+        Some(json!({
+            "kind": "reimbursement",
+            "title": "防自审测试单",
+            "justification": "测试",
+            "currency": "CNY",
+            "lines": [{ "category": "other", "amount_minor": 10_000 }],
+            "submit": true
+        })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json);
+    let cid = id(&r);
+
+    // BUG-5: Approver cannot delegate or forward the approval back to the applicant.
+    for action in ["delegate", "forward"] {
+        let bad = call(
+            &app,
+            "POST",
+            &format!("/api/v1/claims/{cid}/decide"),
+            Some(&approver1),
+            Some(json!({ "action": action, "to_user": dev_id, "note": "转给申请人" })),
+        )
+        .await;
+        assert_eq!(
+            bad.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{:?}",
+            bad.json
+        );
+    }
+
+    // Same check on a contract owned by `dev`.
+    let ct = call(
+        &app,
+        "POST",
+        "/api/v1/contracts",
+        Some(&dev),
+        Some(json!({
+            "title": "防自审测试合同",
+            "counterparty": "某客户",
+            "kind": "sales",
+            "currency": "CNY",
+            "amount_minor": 100_000,
+            "owner_id": dev_id,
+            "submit": true
+        })),
+    )
+    .await;
+    assert_eq!(ct.status, StatusCode::CREATED, "{:?}", ct.json);
+    let ctid = id(&ct);
+    let bad_ct = call(
+        &app,
+        "POST",
+        &format!("/api/v1/contracts/{ctid}/decide"),
+        Some(&admin),
+        Some(json!({ "action": "forward", "to_user": dev_id, "note": "加签给负责人" })),
+    )
+    .await;
+    assert_eq!(
+        bad_ct.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        bad_ct.json
+    );
+
+    // Single-step route where the sole designated approver submits their own claim:
+    // MUST NOT auto-approve; an independent admin must substitute for that step.
+    let single_rt = call(
+        &app,
+        "POST",
+        "/api/v1/approval-routes",
+        Some(&admin),
+        Some(json!({
+            "subject": "advance",
+            "name": "单步指定审批人",
+            "min_amount_minor": 0,
+            "steps": [{ "kind": "user", "user_id": ap1_id, "label": "指定审批" }]
+        })),
+    )
+    .await;
+    assert_eq!(
+        single_rt.status,
+        StatusCode::CREATED,
+        "{:?}",
+        single_rt.json
+    );
+
+    let self_claim = call(
+        &app,
+        "POST",
+        "/api/v1/claims",
+        Some(&approver1),
+        Some(json!({
+            "kind": "advance",
+            "title": "单步防自动通过测试",
+            "justification": "测试",
+            "currency": "CNY",
+            "lines": [{ "category": "other", "amount_minor": 123_330 }],
+            "submit": true
+        })),
+    )
+    .await;
+    assert_eq!(
+        self_claim.status,
+        StatusCode::CREATED,
+        "{:?}",
+        self_claim.json
+    );
+    assert_eq!(
+        self_claim.json["status"], "in_approval",
+        "{:?}",
+        self_claim.json
+    );
+    assert!(
+        !waiting(&self_claim).contains(&ap1_id),
+        "{:?}",
+        self_claim.json
+    );
+    assert!(!waiting(&self_claim).is_empty(), "{:?}", self_claim.json);
+    let self_cid = id(&self_claim);
+    let self_detail = call(
+        &app,
+        "GET",
+        &format!("/api/v1/claims/{self_cid}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(self_detail.json["approval"]["steps"][0]["skipped"], false);
+    assert_eq!(
+        self_detail.json["approval"]["steps"][0]["substituted"],
+        true
+    );
+
+    // If the sole admin in the org submits on a route that resolves only to themselves,
+    // no non-applicant approver exists at all -> submit must be rejected (never auto-approved).
+    let me_admin = call(&app, "GET", "/api/v1/me", Some(&admin), None).await;
+    let admin_id = me_admin.json["user_id"]
+        .as_str()
+        .expect("admin id")
+        .to_owned();
+    let solo_rt = call(
+        &app,
+        "POST",
+        "/api/v1/approval-routes",
+        Some(&admin),
+        Some(json!({
+            "subject": "trip",
+            "name": "仅唯一管理员",
+            "min_amount_minor": 0,
+            "steps": [{ "kind": "user", "user_id": admin_id }]
+        })),
+    )
+    .await;
+    assert_eq!(solo_rt.status, StatusCode::CREATED, "{:?}", solo_rt.json);
+    let blocked = call(
+        &app,
+        "POST",
+        "/api/v1/claims",
+        Some(&admin),
+        Some(json!({
+            "kind": "trip",
+            "title": "无人可审应拦截",
+            "justification": "测试",
+            "destination": "上海",
+            "depart_on": "2026-12-10",
+            "return_on": "2026-12-12",
+            "currency": "CNY",
+            "lines": [{ "category": "flight", "amount_minor": 50_000 }],
+            "submit": true
+        })),
+    )
+    .await;
+    assert_eq!(
+        blocked.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        blocked.json
+    );
+
+    // Concurrency: approve vs applicant cancel race on the same claim — state stays consistent.
+    let decide_url = format!("/api/v1/claims/{cid}/decide");
+    let cancel_url = format!("/api/v1/claims/{cid}/cancel");
+    let (a, b) = tokio::join!(
+        call(
+            &app,
+            "POST",
+            &decide_url,
+            Some(&approver1),
+            Some(json!({ "action": "approve" })),
+        ),
+        call(
+            &app,
+            "POST",
+            &cancel_url,
+            Some(&dev),
+            Some(json!({ "note": "撤回" })),
+        )
+    );
+    let ok_count = [a.status.is_success(), b.status.is_success()]
+        .into_iter()
+        .filter(|x| *x)
+        .count();
+    assert!(ok_count >= 1);
+    let cur = call(
+        &app,
+        "GET",
+        &format!("/api/v1/claims/{cid}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    let st = cur.json["claim"]["status"].as_str().expect("status");
+    if st == "cancelled" {
+        assert_eq!(cur.json["approval"]["state"], "cancelled");
+    } else {
+        assert_eq!(st, "in_approval");
+        // Finish approval and verify concurrent double pay only succeeds once.
+        decide(&app, &approver2, &cid, json!({ "action": "approve" })).await;
+        let pay_url = format!("/api/v1/claims/{cid}/pay");
+        let (p1, p2) = tokio::join!(
+            call(
+                &app,
+                "POST",
+                &pay_url,
+                Some(&admin),
+                Some(json!({ "reference": "REF-1" })),
+            ),
+            call(
+                &app,
+                "POST",
+                &pay_url,
+                Some(&admin),
+                Some(json!({ "reference": "REF-2" })),
+            )
+        );
+        let pay_ok = [p1.status.is_success(), p2.status.is_success()]
+            .into_iter()
+            .filter(|x| *x)
+            .count();
+        assert_eq!(
+            pay_ok, 1,
+            "double pay must succeed once: p1={:?} p2={:?}",
+            p1.status, p2.status
+        );
+    }
 }

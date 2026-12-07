@@ -19,7 +19,7 @@ export interface Doc { id: string; label: string; version: number; file_name: st
 export interface Action { id: string; step: number | null; actor_name: string; action: string; to_name: string | null; note: string; created_at: string }
 export interface ApprovalView {
   id: string; state: string; current_step: number; round: number
-  steps: { index: number; kind: string; label: string; users: { id: string; name: string }[]; skipped: boolean }[]
+  steps: { index: number; kind: string; label: string; users: { id: string; name: string }[]; skipped: boolean; substituted?: boolean }[]
 }
 export interface Contract {
   id: string; key: string; project_id: string | null; project_key: string | null; project_name: string | null; title: string

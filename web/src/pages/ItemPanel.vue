@@ -89,7 +89,22 @@ async function act(fn: () => Promise<unknown>, ok?: string) {
 
 const missing = computed(() => specs.value.filter((s) => s.required && s.submitted < s.min_count))
 const isOpen = computed(() => !!item.value && !['done', 'cancelled'].includes(item.value.status))
-const setStatus = (status: string) => act(() => api.post(`/items/${props.itemId}/status`, { version: item.value!.version, status }))
+const statusKey = ref(0)
+async function setStatus(status: string) {
+  error.value = ''
+  notice.value = ''
+  try {
+    await api.post(`/items/${props.itemId}/status`, { version: item.value!.version, status })
+    emit('changed')
+  } catch (e) {
+    statusKey.value += 1
+    if (e instanceof ApiError && e.code === 'deliverables_missing') {
+      tab.value = 'deliver'
+    }
+    error.value = e instanceof ApiError && e.status === 409 ? t('work.conflict') : errorText(e, t)
+  }
+  await load().catch(() => undefined)
+}
 const overrideReason = ref('')
 const forceDone = () => act(() => api.post(`/items/${props.itemId}/status`, { version: item.value!.version, status: 'done', override_deliverables: true, note: overrideReason.value }), t('work.saved'))
 
@@ -374,7 +389,7 @@ function evText(e: ItemEvent): string {
           <aside class="col-side stack">
             <div class="stack side-block">
               <label class="field">{{ t('work.status') }}
-                <select :value="item.status" :disabled="!canEditStatus" @change="setStatus(($event.target as HTMLSelectElement).value)">
+                <select :key="statusKey" :value="item.status" :disabled="!canEditStatus" @change="setStatus(($event.target as HTMLSelectElement).value)">
                   <option v-for="s in STATUSES" :key="s" :value="s">{{ t(`work.s_${s}`) }}</option>
                 </select>
               </label>

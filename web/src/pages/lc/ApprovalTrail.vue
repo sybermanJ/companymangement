@@ -5,18 +5,21 @@ import { useI18n } from 'vue-i18n'
 import type { Member } from '../../lib/api'
 import type { Action, ApprovalView } from '../../lib/lifecycle'
 
-const props = defineProps<{ approval: ApprovalView | null; actions: Action[]; myTurn: boolean; members: Member[]; me: string }>()
+const props = defineProps<{ approval: ApprovalView | null; actions: Action[]; myTurn: boolean; members: Member[]; me: string; applicant?: string }>()
 const emit = defineEmits<{ decide: [body: { action: string; to_user?: string; note: string }] }>()
 const { t, locale } = useI18n()
 const fmt = computed(() => new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
 const note = ref('')
 const pass = ref<'delegate' | 'forward' | ''>('')
 const to = ref('')
-const others = computed(() => props.members.filter((m) => m.status === 'active' && m.user_id !== props.me))
+const others = computed(() =>
+  props.members.filter((m) => m.status === 'active' && m.user_id !== props.me && m.user_id !== props.applicant),
+)
 function send(action: string) {
   emit('decide', { action, note: note.value, ...(action === 'delegate' || action === 'forward' ? { to_user: to.value } : {}) })
   note.value = ''
   pass.value = ''
+  to.value = ''
 }
 const stepName = (s: ApprovalView['steps'][number]) => s.label || t(`lc.step_${s.kind}`)
 </script>
@@ -26,7 +29,10 @@ const stepName = (s: ApprovalView['steps'][number]) => s.label || t(`lc.step_${s
     <ol v-if="approval" class="steps" :aria-label="t('lc.route')">
       <li v-for="s in approval.steps" :key="s.index" :class="{ now: approval.state === 'pending' && s.index === approval.current_step, done: approval.state === 'approved' || s.index < approval.current_step, skipped: s.skipped }">
         <strong>{{ stepName(s) }}</strong>
-        <span class="muted small">{{ s.skipped ? t('lc.skipped') : s.users.map((u) => u.name).join('、') || '—' }}</span>
+        <span class="muted small">
+          <template v-if="s.skipped">{{ t('lc.skipped') }}</template>
+          <template v-else>{{ s.users.map((u) => u.name).join('、') || '—' }}<template v-if="s.substituted">（{{ t('lc.substitutedTag') }}）</template></template>
+        </span>
       </li>
     </ol>
     <div v-if="myTurn" class="card inset stack">
