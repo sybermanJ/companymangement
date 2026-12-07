@@ -133,13 +133,46 @@ pub async fn notify(
 }
 
 pub async fn list_notifications(t: &mut TenantTx, user: Uuid) -> Result<Vec<NotificationRow>> {
-    Ok(sqlx::query_as::<_, NotificationRow>(
-        "SELECT id, kind, subject, body, link, read_at, created_at FROM notification
-         WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100",
+    let (rows, _, _) = list_notifications_page(t, user, false, 1, 100).await?;
+    Ok(rows)
+}
+
+pub async fn list_notifications_page(
+    t: &mut TenantTx,
+    user: Uuid,
+    unread_only: bool,
+    page: i64,
+    page_size: i64,
+) -> Result<(Vec<NotificationRow>, i64, i64)> {
+    let page_size = page_size.clamp(1, 100);
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM notification
+         WHERE user_id = $1 AND (NOT $2 OR read_at IS NULL)",
     )
     .bind(user)
+    .bind(unread_only)
+    .fetch_one(&mut *t.tx)
+    .await?;
+    let max_page = if total <= 0 {
+        1
+    } else {
+        (total + page_size - 1) / page_size
+    };
+    let effective_page = page.clamp(1, max_page);
+    let offset = (effective_page - 1) * page_size;
+    let rows = sqlx::query_as::<_, NotificationRow>(
+        "SELECT id, kind, subject, body, link, read_at, created_at FROM notification
+         WHERE user_id = $1 AND (NOT $2 OR read_at IS NULL)
+         ORDER BY created_at DESC, id DESC
+         LIMIT $3 OFFSET $4",
+    )
+    .bind(user)
+    .bind(unread_only)
+    .bind(page_size)
+    .bind(offset)
     .fetch_all(&mut *t.tx)
-    .await?)
+    .await?;
+    Ok((rows, total, effective_page))
 }
 
 pub async fn unread_count(t: &mut TenantTx, user: Uuid) -> Result<i64> {

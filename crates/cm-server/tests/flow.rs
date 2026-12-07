@@ -580,7 +580,60 @@ async fn requests_and_free_flow_handoffs() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 
-    // Notifications: read all clears the count.
+    // Notifications: pagination + unread_only filter + read all clears the count.
+    let p1 = call(
+        &app,
+        "GET",
+        "/api/v1/inbox?page=1&page_size=1",
+        Some(&o.qa1.0),
+        None,
+    )
+    .await;
+    let total = p1.json["notifications_total"].as_i64().expect("total");
+    assert!(total >= 2, "{:?}", p1.json);
+    assert_eq!(p1.json["page"], 1);
+    assert_eq!(p1.json["page_size"], 1);
+    assert_eq!(p1.json["notifications"].as_array().expect("n1").len(), 1);
+    let first_id = p1.json["notifications"][0]["id"]
+        .as_str()
+        .expect("id1")
+        .to_owned();
+    let p2 = call(
+        &app,
+        "GET",
+        "/api/v1/inbox?page=2&page_size=1",
+        Some(&o.qa1.0),
+        None,
+    )
+    .await;
+    assert_eq!(p2.json["page"], 2);
+    assert_eq!(p2.json["notifications"].as_array().expect("n2").len(), 1);
+    assert_ne!(p2.json["notifications"][0]["id"], first_id);
+
+    // Mark only the first notification read and check unread_only reflects total - 1.
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/notifications/read",
+            Some(&o.qa1.0),
+            Some(json!({ "id": first_id })),
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    let unread_page = call(
+        &app,
+        "GET",
+        "/api/v1/inbox?page=99&page_size=10&unread_only=true",
+        Some(&o.qa1.0),
+        None,
+    )
+    .await;
+    assert_eq!(unread_page.json["page"], 1);
+    assert_eq!(unread_page.json["notifications_total"], total - 1);
+
     let r = call(
         &app,
         "POST",
@@ -590,11 +643,15 @@ async fn requests_and_free_flow_handoffs() {
     )
     .await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        call(&app, "GET", "/api/v1/inbox", Some(&o.qa1.0), None)
-            .await
-            .json["unread"],
-        0
-    );
+    let after = call(
+        &app,
+        "GET",
+        "/api/v1/inbox?unread_only=true",
+        Some(&o.qa1.0),
+        None,
+    )
+    .await;
+    assert_eq!(after.json["unread"], 0);
+    assert_eq!(after.json["notifications_total"], 0);
     let _ = o.admin;
 }

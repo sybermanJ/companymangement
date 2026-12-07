@@ -438,18 +438,38 @@ pub async fn handoff_stats(
 
 // ---------- inbox and notifications ----------
 
+#[derive(Deserialize, Default)]
+pub struct InboxQuery {
+    #[serde(default)]
+    pub page: Option<i64>,
+    #[serde(default)]
+    pub page_size: Option<i64>,
+    #[serde(default)]
+    pub unread_only: Option<bool>,
+}
+
 pub async fn inbox(
     State(s): State<AppState>,
     session: Session,
+    Query(q): Query<InboxQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let (mut t, c) = begin(&s, &session).await?;
     let (to_accept, to_approve) = f::inbox_handoffs(&mut t, c.user).await?;
-    let notifications = f::list_notifications(&mut t, c.user).await?;
+    let req_page = q.page.unwrap_or(1);
+    let page_size = q.page_size.unwrap_or(20).clamp(1, 100);
+    let unread_only = q.unread_only.unwrap_or(false);
+    let (notifications, total, page) =
+        f::list_notifications_page(&mut t, c.user, unread_only, req_page, page_size).await?;
     let unread = f::unread_count(&mut t, c.user).await?;
     t.commit().await?;
     Ok(Json(json!({
-        "to_accept": to_accept, "to_approve": to_approve,
-        "notifications": notifications, "unread": unread,
+        "to_accept": to_accept,
+        "to_approve": to_approve,
+        "notifications": notifications,
+        "notifications_total": total,
+        "page": page,
+        "page_size": page_size,
+        "unread": unread,
     })))
 }
 
