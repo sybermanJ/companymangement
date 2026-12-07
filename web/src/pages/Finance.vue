@@ -138,11 +138,69 @@ const currentRates = computed(() => {
   return rates.value.filter((r) => (seen.has(r.user_id) ? false : (seen.add(r.user_id), true)))
 })
 
-const ff = reactive({ from_ccy: 'CNY', to_ccy: 'USD', rate: '', effective_date: new Date().toISOString().slice(0, 10) })
-const addFx = () => run(async () => {
-  const r = await api.post<{ filled: number }>('/finance/fx', { ...ff })
-  return t('fin.fxSaved', { filled: r.filled })
-}, t('work.saved'))
+const COMMON_CCYS = ['CNY', 'USD', 'EUR', 'HKD', 'JPY', 'GBP', 'SGD', 'AUD', 'CAD', 'CHF', 'KRW', 'TWD', 'MYR', 'THB', 'INR', 'AED']
+const ff = reactive({ from_ccy: 'USD', to_ccy: 'CNY', rate: '', effective_date: new Date().toISOString().slice(0, 10) })
+const fxError = ref('')
+const ccyOptions = computed(() => {
+  const set = new Set(COMMON_CCYS)
+  for (const p of fx.value.pending) { set.add(p.from); set.add(p.to) }
+  for (const r of fx.value.rates) { set.add(r.from_ccy); set.add(r.to_ccy) }
+  if (ff.from_ccy) set.add(ff.from_ccy)
+  if (ff.to_ccy) set.add(ff.to_ccy)
+  let dn: Intl.DisplayNames | null = null
+  try { dn = new Intl.DisplayNames([locale.value], { type: 'currency' }) } catch { dn = null }
+  return [...set].map((code) => {
+    const name = dn?.of(code)
+    return { code, label: name && name !== code ? `${code} · ${name}` : code }
+  })
+})
+function onFromCcy(next: string) {
+  if (next === ff.to_ccy) ff.to_ccy = ff.from_ccy
+  ff.from_ccy = next
+  fxError.value = ''
+}
+function onToCcy(next: string) {
+  if (next === ff.from_ccy) ff.from_ccy = ff.to_ccy
+  ff.to_ccy = next
+  fxError.value = ''
+}
+function swapFx() {
+  const prev = ff.from_ccy
+  ff.from_ccy = ff.to_ccy
+  ff.to_ccy = prev
+}
+const fxParsed = computed(() => {
+  const raw = ff.rate.trim()
+  if (!/^\d+(\.\d+)?$/.test(raw)) return null
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : null
+})
+const fxPreviewText = computed(() => {
+  const n = fxParsed.value
+  if (!n || !ff.from_ccy || !ff.to_ccy || ff.from_ccy === ff.to_ccy) return ''
+  const inv = (1 / n).toFixed(4).replace(/\.?0+$/, '')
+  return `1 ${ff.from_ccy} = ${ff.rate.trim()} ${ff.to_ccy}  ·  1 ${ff.to_ccy} ≈ ${inv} ${ff.from_ccy}`
+})
+function fmtRate(rate: string): string {
+  return rate.includes('.') ? rate.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '') : rate
+}
+const addFx = () => {
+  fxError.value = ''
+  ff.rate = ff.rate.trim()
+  if (ff.from_ccy === ff.to_ccy) {
+    fxError.value = t('ui.fxSameCcy')
+    return
+  }
+  if (!fxParsed.value) {
+    fxError.value = t('ui.fxBadRate')
+    return
+  }
+  return run(async () => {
+    const r = await api.post<{ filled: number }>('/finance/fx', { ...ff })
+    ff.rate = ''
+    return t('fin.fxSaved', { filled: r.filled })
+  }, t('work.saved'))
+}
 const pf = reactive({ starts_on: '', ends_on: '' })
 const closePeriod = () => run(async () => {
   const r = await api.post<{ locked: number }>('/finance/periods', { ...pf })
@@ -294,20 +352,45 @@ const exportUrl = computed(() => `/api/v1/export/timesheet.csv?from=${ex.from}&t
       </template>
 
       <template v-if="tab === 'fx'">
-        <form class="card row" @submit.prevent="addFx">
-          <label class="field" style="flex: 0 1 100px">{{ t('fin.fromCcy') }}<input v-model="ff.from_ccy" required pattern="[A-Z]{3}" maxlength="3" /></label>
-          <label class="field" style="flex: 0 1 100px">{{ t('fin.toCcy') }}<input v-model="ff.to_ccy" required pattern="[A-Z]{3}" maxlength="3" /></label>
-          <label class="field" style="flex: 0 1 160px">{{ t('fin.rate') }}<input v-model="ff.rate" required inputmode="decimal" pattern="[0-9]+(\.[0-9]+)?" /></label>
-          <label class="field">{{ t('fin.effectiveFrom') }}<input v-model="ff.effective_date" type="date" required /></label>
-          <button class="primary" type="submit">{{ t('common.save') }}</button>
+        <form class="card stack" novalidate @submit.prevent="addFx">
+          <div class="row fx-row">
+            <label class="field" style="flex: 1 1 160px">{{ t('fin.fromCcy') }}
+              <select :value="ff.from_ccy" @change="onFromCcy(($event.target as HTMLSelectElement).value)">
+                <option v-for="c in ccyOptions" :key="c.code" :value="c.code">{{ c.label }}</option>
+              </select>
+            </label>
+            <button type="button" class="swap-btn" :title="t('ui.fxSwap')" :aria-label="t('ui.fxSwap')" @click="swapFx">⇄</button>
+            <label class="field" style="flex: 1 1 160px">{{ t('fin.toCcy') }}
+              <select :value="ff.to_ccy" @change="onToCcy(($event.target as HTMLSelectElement).value)">
+                <option v-for="c in ccyOptions" :key="c.code" :value="c.code">{{ c.label }}</option>
+              </select>
+            </label>
+            <label class="field" style="flex: 1 1 150px">{{ t('fin.rate') }}
+              <input v-model="ff.rate" inputmode="decimal" :placeholder="t('ui.fxRatePh')" autocomplete="off" @input="fxError = ''" />
+            </label>
+            <label class="field">{{ t('fin.effectiveFrom') }}<input v-model="ff.effective_date" type="date" required /></label>
+            <button class="primary fx-save" type="submit">{{ t('common.save') }}</button>
+          </div>
+          <p v-if="fxError" class="notice error" role="alert">{{ fxError }}</p>
+          <p v-else-if="fxPreviewText" class="fx-preview">{{ fxPreviewText }}</p>
         </form>
-        <p class="muted small">{{ t('fin.fxHelp', { from: ff.from_ccy, to: ff.to_ccy }) }}</p>
-        <p v-for="p in fx.pending" :key="p.from + p.to" class="notice warn">{{ t('fin.pendingFx', { n: p.entries, from: p.from, to: p.to, date: p.earliest }) }}</p>
+        <p v-for="p in fx.pending" :key="p.from + p.to" class="notice warn row" style="align-items: center">
+          <span style="flex: 1 1 300px">{{ t('fin.pendingFx', { n: p.entries, from: p.from, to: p.to, date: p.earliest }) }}</span>
+          <button type="button" @click="ff.from_ccy = p.from; ff.to_ccy = p.to; ff.effective_date = p.earliest; fxError = ''">{{ t('fin.enterRate') }}</button>
+        </p>
         <section class="card">
           <div class="table-wrap">
             <table>
               <thead><tr><th>{{ t('fin.pair') }}</th><th>{{ t('fin.rate') }}</th><th>{{ t('fin.effectiveFrom') }}</th><th>{{ t('fin.setBy') }}</th></tr></thead>
-              <tbody><tr v-for="r in fx.rates" :key="r.id"><td>{{ r.from_ccy }} → {{ r.to_ccy }}</td><td>{{ r.rate }}</td><td>{{ r.effective_date }}</td><td>{{ r.set_by_name }}</td></tr></tbody>
+              <tbody>
+                <tr v-for="r in fx.rates" :key="r.id">
+                  <td><strong>{{ r.from_ccy }} → {{ r.to_ccy }}</strong></td>
+                  <td>1 {{ r.from_ccy }} = {{ fmtRate(r.rate) }} {{ r.to_ccy }}</td>
+                  <td>{{ r.effective_date }}</td>
+                  <td>{{ r.set_by_name }}</td>
+                </tr>
+                <tr v-if="!fx.rates.length"><td colspan="4" class="empty">{{ t('ui.fxEmpty') }}</td></tr>
+              </tbody>
             </table>
           </div>
         </section>
@@ -362,6 +445,10 @@ h2 { font-size: 16px; margin: 0; }
 .warn-text { color: var(--warn); }
 .old td { color: var(--text-3); }
 .button-link { display: inline-flex; align-items: center; height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); text-decoration: none; align-self: flex-end; }
+.fx-row { align-items: flex-end; gap: 10px; }
+.swap-btn { align-self: flex-end; height: 40px; min-width: 40px; padding: 0 10px; font-size: 16px; }
+.fx-save { align-self: flex-end; height: 40px; }
+.fx-preview { margin: 0; padding: 10px 14px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 500; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 code { font-size: 12px; overflow-wrap: anywhere; white-space: normal; }
 </style>

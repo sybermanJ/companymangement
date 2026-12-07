@@ -235,18 +235,34 @@ pub async fn add_fx(
     for (l,) in ids {
         freeze_cost(t, l).await?;
     }
-    if n > 0 {
+    let claims_filled = crate::lifecycle::freeze_pending_claims_fx(t, from, to, on).await?;
+    let total_filled = n + claims_filled;
+    if total_filled > 0 {
         evaluate_all(t).await?;
     }
-    Ok((id, n))
+    Ok((id, total_filled))
 }
 
-/// Pairs and dates that block cost conversion.
+/// Pairs and dates that block cost conversion (both work logs and approved claims).
 pub async fn pending_fx(t: &mut TenantTx) -> Result<Vec<Value>> {
     let rows: Vec<(String, String, NaiveDate, i64)> = sqlx::query_as(
-        "SELECT currency, project_currency, min(started_at::date), count(*) FROM work_log
-         WHERE cost_minor IS NOT NULL AND project_cost_minor IS NULL AND project_currency IS NOT NULL
-         GROUP BY currency, project_currency ORDER BY 3",
+        "SELECT from_ccy, to_ccy, min(eff_date), count(*) FROM (
+             SELECT currency::text AS from_ccy, project_currency::text AS to_ccy, started_at::date AS eff_date
+             FROM work_log
+             WHERE cost_minor IS NOT NULL AND project_cost_minor IS NULL AND project_currency IS NOT NULL
+             UNION ALL
+             SELECT c.currency::text AS from_ccy, p.currency::text AS to_ccy,
+                    COALESCE(a.decided_at, c.submitted_at, c.created_at)::date AS eff_date
+             FROM claim c
+             JOIN project p ON p.id = c.project_id
+             LEFT JOIN approval a ON a.id = c.approval_id
+             WHERE c.project_amount_minor IS NULL
+               AND c.status IN ('approved', 'paid', 'closed')
+               AND c.kind <> 'trip'
+               AND c.currency <> p.currency
+         ) pending
+         GROUP BY from_ccy, to_ccy
+         ORDER BY 3, 1, 2",
     )
     .fetch_all(&mut *t.tx)
     .await?;

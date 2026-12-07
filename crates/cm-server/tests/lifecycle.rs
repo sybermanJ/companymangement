@@ -985,3 +985,165 @@ async fn approval_blocks_self_delegate_forward_and_serializes_concurrent_actions
         );
     }
 }
+
+#[tokio::test]
+async fn fx_backfill_freezes_pending_claims_without_historical_drift() {
+    let Some(app) = app().await else { return };
+    let (admin, dev, _dev_id) = company(&app).await;
+    let (pm, pm_id) = member(&app, &admin, "项目经理").await;
+
+    let p = call(
+        &app,
+        "POST",
+        "/api/v1/projects",
+        Some(&admin),
+        Some(json!({ "key": "FXP", "name": "跨境项目", "owner_id": pm_id, "currency": "CNY" })),
+    )
+    .await;
+    assert_eq!(p.status, StatusCode::CREATED, "{:?}", p.json);
+    let pid = id(&p);
+
+    // 1. Approve a USD $100 reimbursement BEFORE any USD/CNY exchange rate exists.
+    let c1 = call(
+        &app,
+        "POST",
+        "/api/v1/claims",
+        Some(&dev),
+        Some(json!({
+            "kind": "reimbursement",
+            "project_id": pid,
+            "title": "AWS 账单",
+            "justification": "测试环境",
+            "currency": "USD",
+            "lines": [{ "category": "software", "amount_minor": 10_000 }],
+            "submit": true
+        })),
+    )
+    .await;
+    assert_eq!(c1.status, StatusCode::CREATED, "{:?}", c1.json);
+    let c1_id = id(&c1);
+    decide(&app, &pm, &c1_id, json!({ "action": "approve" })).await;
+    let approved = decide(&app, &admin, &c1_id, json!({ "action": "approve" })).await;
+    assert_eq!(approved.json["status"], "approved", "{:?}", approved.json);
+    assert!(approved.json["project_amount_minor"].is_null());
+
+    // 2. Finance FX pending list & project file both report the missing USD -> CNY rate.
+    let fx_before = call(&app, "GET", "/api/v1/finance/fx", Some(&admin), None).await;
+    let pending = fx_before.json["pending"].as_array().expect("pending");
+    assert_eq!(pending.len(), 1, "{:?}", fx_before.json);
+    assert_eq!(pending[0]["from"], "USD");
+    assert_eq!(pending[0]["to"], "CNY");
+    assert_eq!(pending[0]["entries"], 1);
+
+    let pf0 = call(
+        &app,
+        "GET",
+        &format!("/api/v1/projects/{pid}/file"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(pf0.json["expenses"]["pending_fx"], 1);
+    assert_eq!(pf0.json["expenses"]["total_minor"], 0);
+
+    // 3. Finance enters USD -> CNY = 7.20 effective earlier: claim is frozen at ¥720.00.
+    let fx1 = call(
+        &app,
+        "POST",
+        "/api/v1/finance/fx",
+        Some(&admin),
+        Some(json!({
+            "from_ccy": "USD",
+            "to_ccy": "CNY",
+            "rate": "7.20",
+            "effective_date": "2026-01-01"
+        })),
+    )
+    .await;
+    assert_eq!(fx1.status, StatusCode::CREATED, "{:?}", fx1.json);
+    assert_eq!(fx1.json["filled"], 1, "{:?}", fx1.json);
+
+    let fx_after = call(&app, "GET", "/api/v1/finance/fx", Some(&admin), None).await;
+    assert!(fx_after.json["pending"].as_array().expect("p").is_empty());
+
+    let c1_after = call(
+        &app,
+        "GET",
+        &format!("/api/v1/claims/{c1_id}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(c1_after.json["claim"]["project_amount_minor"], 72_000);
+
+    let pf1 = call(
+        &app,
+        "GET",
+        &format!("/api/v1/projects/{pid}/file"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(pf1.json["expenses"]["pending_fx"], 0);
+    assert_eq!(pf1.json["expenses"]["total_minor"], 72_000);
+
+    // 4. Adding a newer rate (8.00) must NOT alter the already-frozen historical claim,
+    //    while a new USD $100 claim approved afterwards freezes at ¥800.00.
+    let today = chrono::Utc::now().date_naive().to_string();
+    let fx2 = call(
+        &app,
+        "POST",
+        "/api/v1/finance/fx",
+        Some(&admin),
+        Some(json!({
+            "from_ccy": "USD",
+            "to_ccy": "CNY",
+            "rate": "8.00",
+            "effective_date": today
+        })),
+    )
+    .await;
+    assert_eq!(fx2.status, StatusCode::CREATED, "{:?}", fx2.json);
+    assert_eq!(fx2.json["filled"], 0, "{:?}", fx2.json);
+
+    let pf2 = call(
+        &app,
+        "GET",
+        &format!("/api/v1/projects/{pid}/file"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(pf2.json["expenses"]["total_minor"], 72_000);
+
+    let c2 = call(
+        &app,
+        "POST",
+        "/api/v1/claims",
+        Some(&dev),
+        Some(json!({
+            "kind": "reimbursement",
+            "project_id": pid,
+            "title": "第二次云服务费",
+            "justification": "测试环境",
+            "currency": "USD",
+            "lines": [{ "category": "software", "amount_minor": 10_000 }],
+            "submit": true
+        })),
+    )
+    .await;
+    assert_eq!(c2.status, StatusCode::CREATED, "{:?}", c2.json);
+    let c2_id = id(&c2);
+    decide(&app, &pm, &c2_id, json!({ "action": "approve" })).await;
+    decide(&app, &admin, &c2_id, json!({ "action": "approve" })).await;
+
+    let pf3 = call(
+        &app,
+        "GET",
+        &format!("/api/v1/projects/{pid}/file"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(pf3.json["expenses"]["total_minor"], 152_000);
+}

@@ -18,6 +18,9 @@ export function errorText(e: unknown, t: (k: string, v?: Record<string, unknown>
     if (e.message.toLowerCase().includes('depend on itself')) return t('ui.depSelf')
     if (e.message.toLowerCase().includes('applicant cannot approve')) return t('ui.applicantNotAllowed')
     if (e.message.toLowerCase().includes('no approver available')) return t('ui.noApproverAvailable')
+    if (e.code === 'conflict' && e.message.toLowerCase().includes('rate for that pair')) return t('ui.fxDupPairDate')
+    if (e.message.toLowerCase().includes('currencies must differ')) return t('ui.fxSameCcy')
+    if (e.message.toLowerCase().includes('rate must be')) return t('ui.fxBadRate')
     return t('common.error', { msg: e.message })
   }
   return t('common.error', { msg: String(e) })

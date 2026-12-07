@@ -132,6 +132,12 @@ const zhCN = {
     pagePrev: '上一页',
     pageNext: '下一页',
     pageInfo: '第 {page} / {pages} 页（共 {total} 条）',
+    fxSwap: '互换币种',
+    fxRatePh: '7.20',
+    fxSameCcy: '源币种和目标币种不能相同',
+    fxBadRate: '请输入大于 0 的有效汇率数字',
+    fxDupPairDate: '该币种对在此生效日期已存在汇率，请更换生效日期',
+    fxEmpty: '还没有设置汇率。',
   },
 }
 
@@ -266,6 +272,12 @@ const zhTW = {
     pagePrev: '上一頁',
     pageNext: '下一頁',
     pageInfo: '第 {page} / {pages} 頁（共 {total} 筆）',
+    fxSwap: '互換幣別',
+    fxRatePh: '7.20',
+    fxSameCcy: '來源幣別和目標幣別不能相同',
+    fxBadRate: '請輸入大於 0 的有效匯率數字',
+    fxDupPairDate: '該幣別對在此生效日期已存在匯率，請更換生效日期',
+    fxEmpty: '還沒有設定匯率。',
   },
 }
 
@@ -400,6 +412,12 @@ const en = {
     pagePrev: 'Previous',
     pageNext: 'Next',
     pageInfo: 'Page {page} / {pages} ({total} total)',
+    fxSwap: 'Swap currencies',
+    fxRatePh: '7.20',
+    fxSameCcy: 'Source and target currencies must differ',
+    fxBadRate: 'Enter a valid positive rate',
+    fxDupPairDate: 'A rate already exists for this currency pair on that effective date',
+    fxEmpty: 'No exchange rates recorded yet.',
   },
 }
 
@@ -534,6 +552,12 @@ const ja = {
     pagePrev: '前へ',
     pageNext: '次へ',
     pageInfo: '{page} / {pages} ページ（全 {total} 件）',
+    fxSwap: '通貨を入れ替え',
+    fxRatePh: '150.0',
+    fxSameCcy: '変換元と変換先の通貨は異なる必要があります',
+    fxBadRate: '0より大きい有効なレートを入力してください',
+    fxDupPairDate: 'この通貨ペアと適用日のレートはすでに登録されています',
+    fxEmpty: '為替レートはまだ登録されていません。',
   },
 }
 

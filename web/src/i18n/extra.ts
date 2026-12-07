@@ -34,7 +34,7 @@ const zhCN = {
   fin: {
     tab_costs: '项目成本', tab_rates: '时薪', tab_fx: '汇率', tab_periods: '工时周期', tab_audit: '审计记录',
     level_info: '提示', level_warn: '预警', level_critical: '严重', metric_labour_cost: '人工成本', metric_forecast: '预测完工成本',
-    ack: '确认', ackNote: '备注', acked: '已确认。', pendingFx: '{n} 条工时记录缺少 {from} → {to} 的汇率（最早 {date}），暂未计入成本和阈值判断。', enterRate: '补录汇率',
+    ack: '确认', ackNote: '备注', acked: '已确认。', pendingFx: '{n} 条成本记录（工时/费用）缺少 {from} → {to} 的汇率（最早 {date}），暂未计入成本和阈值判断。', enterRate: '补录汇率',
     missingRate: '{name} 有 {n} 条记录没有时薪（最早 {date}）。', setRate: '设置时薪', exportFrom: '从', exportTo: '到', export: '导出 CSV',
     spent: '已发生人工成本', barLabel: '已用预算 {pct}%', forecast: '预测完工成本', used: '已用 {pct}%', forecastText: '预测完工 {amount}（剩余估时 × 混合费率）',
     costedHours: '已计价 {h} 小时，剩余估时 {r} 小时', uncosted: '{n} 条记录未计价', byPerson: '按成员', hour: '时',
@@ -100,7 +100,7 @@ const zhTW: typeof zhCN = {
     ...zhCN.fin,
     tab_costs: '專案成本', tab_rates: '時薪', tab_fx: '匯率', tab_periods: '工時週期', tab_audit: '稽核紀錄',
     level_info: '提示', level_warn: '預警', level_critical: '嚴重', metric_labour_cost: '人工成本', metric_forecast: '預測完工成本',
-    ack: '確認', ackNote: '備註', acked: '已確認。', pendingFx: '{n} 筆工時紀錄缺少 {from} → {to} 的匯率（最早 {date}），暫未計入成本和閾值判斷。', enterRate: '補登匯率',
+    ack: '確認', ackNote: '備註', acked: '已確認。', pendingFx: '{n} 筆成本紀錄（工時/費用）缺少 {from} → {to} 的匯率（最早 {date}），暫未計入成本和閾值判斷。', enterRate: '補登匯率',
     missingRate: '{name} 有 {n} 筆紀錄沒有時薪（最早 {date}）。', setRate: '設定時薪', exportFrom: '從', exportTo: '到', export: '匯出 CSV',
     spent: '已發生人工成本', barLabel: '已用預算 {pct}%', forecast: '預測完工成本', used: '已用 {pct}%', forecastText: '預測完工 {amount}（剩餘估時 × 混合費率）',
     costedHours: '已計價 {h} 小時，剩餘估時 {r} 小時', uncosted: '{n} 筆紀錄未計價', byPerson: '按成員', hour: '時',
@@ -164,7 +164,7 @@ const en: typeof zhCN = {
   fin: {
     tab_costs: 'Project cost', tab_rates: 'Hourly rates', tab_fx: 'Exchange rates', tab_periods: 'Periods', tab_audit: 'Audit log',
     level_info: 'Info', level_warn: 'Warning', level_critical: 'Critical', metric_labour_cost: 'Labour cost', metric_forecast: 'Forecast at completion',
-    ack: 'Acknowledge', ackNote: 'Note', acked: 'Acknowledged.', pendingFx: '{n} entries need a {from} → {to} rate (from {date}); they are not counted in cost or thresholds yet.', enterRate: 'Enter rate',
+    ack: 'Acknowledge', ackNote: 'Note', acked: 'Acknowledged.', pendingFx: '{n} cost entries need a {from} → {to} rate (from {date}); they are not counted in cost or thresholds yet.', enterRate: 'Enter rate',
     missingRate: '{name} has {n} entries without an hourly rate (from {date}).', setRate: 'Set rate', exportFrom: 'From', exportTo: 'To', export: 'Export CSV',
     spent: 'Labour cost so far', barLabel: '{pct}% of budget used', forecast: 'Forecast at completion', used: '{pct}% used', forecastText: 'Forecast {amount} (remaining estimate × blended rate)',
     costedHours: '{h} h costed, {r} h estimate remaining', uncosted: '{n} entries not costed', byPerson: 'By person', hour: 'h',
@@ -228,7 +228,7 @@ const ja: typeof zhCN = {
   fin: {
     tab_costs: 'プロジェクト原価', tab_rates: '時給', tab_fx: '為替レート', tab_periods: '締め期間', tab_audit: '監査ログ',
     level_info: '情報', level_warn: '警告', level_critical: '重大', metric_labour_cost: '人件費', metric_forecast: '完了時予測',
-    ack: '確認', ackNote: 'メモ', acked: '確認しました。', pendingFx: '{n} 件の工数に {from} → {to} のレートがありません（{date} 以降）。原価としきい値の判定にはまだ含まれません。', enterRate: 'レートを入力',
+    ack: '確認', ackNote: 'メモ', acked: '確認しました。', pendingFx: '{n} 件のコスト記録（工数・経費）に {from} → {to} のレートがありません（{date} 以降）。原価としきい値の判定にはまだ含まれません。', enterRate: 'レートを入力',
     missingRate: '{name} の {n} 件の記録に時給がありません（{date} 以降）。', setRate: '時給を設定', exportFrom: '開始', exportTo: '終了', export: 'CSV を出力',
     spent: '発生した人件費', barLabel: '予算の {pct}% を使用', forecast: '完了時予測', used: '{pct}% 使用', forecastText: '完了時予測 {amount}（残り見積 × 平均レート）',
     costedHours: '原価計算済み {h} 時間、残り見積 {r} 時間', uncosted: '未計算 {n} 件', byPerson: 'メンバー別', hour: '時間',

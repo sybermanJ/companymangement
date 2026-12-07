@@ -1031,6 +1031,45 @@ async fn on_claim_approved(t: &mut TenantTx, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Freeze approved/paid/closed claims waiting for an FX rate on `(from, to)`
+/// whose approval date is on or after `on`. Already-frozen claims are untouched.
+pub async fn freeze_pending_claims_fx(
+    t: &mut TenantTx,
+    from: &str,
+    to: &str,
+    on: NaiveDate,
+) -> Result<u64> {
+    let rows: Vec<(Uuid, i64, String, String, NaiveDate)> = sqlx::query_as(
+        "SELECT c.id, c.amount_minor, c.currency::text, p.currency::text,
+                COALESCE(a.decided_at, c.submitted_at, c.created_at)::date AS approved_on
+         FROM claim c
+         JOIN project p ON p.id = c.project_id
+         LEFT JOIN approval a ON a.id = c.approval_id
+         WHERE c.project_amount_minor IS NULL
+           AND c.status IN ('approved', 'paid', 'closed')
+           AND c.kind <> 'trip'
+           AND ((c.currency = $1 AND p.currency = $2) OR (c.currency = $2 AND p.currency = $1))
+           AND COALESCE(a.decided_at, c.submitted_at, c.created_at)::date >= $3",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(on)
+    .fetch_all(&mut *t.tx)
+    .await?;
+    let mut filled = 0u64;
+    for (id, amount_minor, ccy, project_ccy, approved_on) in rows {
+        if let Some(converted) = convert(t, amount_minor, &ccy, &project_ccy, approved_on).await? {
+            sqlx::query("UPDATE claim SET project_amount_minor = $2 WHERE id = $1 AND project_amount_minor IS NULL")
+                .bind(id)
+                .bind(converted)
+                .execute(&mut *t.tx)
+                .await?;
+            filled += 1;
+        }
+    }
+    Ok(filled)
+}
+
 async fn convert(
     t: &mut TenantTx,
     minor: i64,
@@ -1915,9 +1954,12 @@ pub struct Expenses {
 #[allow(clippy::type_complexity)]
 pub async fn project_expenses(t: &mut TenantTx, project: Uuid) -> Result<Expenses> {
     let p = get_project(t, project).await?;
-    let rows: Vec<(Uuid, String, String, i64, Option<i64>, Option<Uuid>, String)> = sqlx::query_as(
-        "SELECT id, kind, currency::text, amount_minor, project_amount_minor, phase_id, status FROM claim
-         WHERE project_id = $1 AND status IN ('in_approval', 'approved', 'paid', 'closed')",
+    let rows: Vec<(Uuid, String, String, i64, Option<i64>, Option<Uuid>, String, NaiveDate)> = sqlx::query_as(
+        "SELECT c.id, c.kind, c.currency::text, c.amount_minor, c.project_amount_minor, c.phase_id, c.status,
+                COALESCE(a.decided_at, c.submitted_at, c.created_at)::date AS eff_date
+         FROM claim c
+         LEFT JOIN approval a ON a.id = c.approval_id
+         WHERE c.project_id = $1 AND c.status IN ('in_approval', 'approved', 'paid', 'closed')",
     )
     .bind(project)
     .fetch_all(&mut *t.tx)
@@ -1930,10 +1972,17 @@ pub async fn project_expenses(t: &mut TenantTx, project: Uuid) -> Result<Expense
     };
     let mut cats: std::collections::BTreeMap<String, i64> = Default::default();
     let mut phases: std::collections::HashMap<Uuid, i64> = Default::default();
-    for (id, kind, ccy, amount, frozen, phase, status) in rows {
+    for (id, kind, ccy, amount, frozen, phase, status, eff_date) in rows {
         let converted = match frozen {
             Some(v) => Some(v),
-            None => convert(t, amount, &ccy, &p.currency, today).await?,
+            None => {
+                let on = if status == "in_approval" {
+                    today
+                } else {
+                    eff_date
+                };
+                convert(t, amount, &ccy, &p.currency, on).await?
+            }
         };
         if status == "in_approval" {
             if COST_KINDS.contains(&kind.as_str()) {
